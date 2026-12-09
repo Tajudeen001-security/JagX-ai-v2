@@ -44,6 +44,7 @@ SAFE_TOOLS = {
     "understand_image",
     "read_document",
     "list_media",
+    "list_jagx_mail_messages",
 }
 
 # The four verbs that always wait for a human.
