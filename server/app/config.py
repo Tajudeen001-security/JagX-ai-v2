@@ -95,6 +95,11 @@ class Settings:
     serper_api_key: str = field(default_factory=lambda: _env("SERPER_API_KEY", ""))
     enable_web_tools: bool = field(default_factory=lambda: _env_bool("JAGX_ENABLE_WEB_TOOLS", True))
 
+    # --- JagX Mail integration (server-side only) ----------------------
+    jagx_mail_api_url: str = field(default_factory=lambda: _env("JAGX_MAIL_API_URL", "https://jagx-mail.vercel.app/api/v1/mail/send"))
+    jagx_mail_api_key: str = field(default_factory=lambda: _env("JAGX_MAIL_API_KEY", ""))
+    jagx_mail_allowed_user_ids: str = field(default_factory=lambda: _env("JAGX_MAIL_ALLOWED_USER_IDS", ""))
+
     # --- sandbox -------------------------------------------------------
     enable_code_execution: bool = field(default_factory=lambda: _env_bool("JAGX_ENABLE_CODE_EXECUTION", True))
     sandbox_timeout: int = field(default_factory=lambda: _env_int("JAGX_SANDBOX_TIMEOUT", 10))
