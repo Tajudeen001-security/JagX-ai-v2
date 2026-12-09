@@ -14,6 +14,7 @@ import json
 import logging
 import operator
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 from urllib.parse import quote
@@ -136,6 +137,44 @@ def _web_search(query: str, max_results: int = 5) -> str:
         "Search returned no results. The keyless search backend may be rate-limited; "
         "answer from your own knowledge and say the search was unavailable."
     )
+
+
+def _send_email_via_jagx_mail(user_id: str, to: str, subject: str, text: str) -> str:
+    """Send through the user's explicitly connected JagX Mail API key.
+
+    JagX Guard classifies this as an outbound action and requires human approval.
+    The configured key is restricted to an allowlisted JagX AI account.
+    """
+    if not settings.jagx_mail_api_key:
+        return "JagX Mail is not connected. Configure JAGX_MAIL_API_KEY on the JagX AI server."
+    allowed_users = {item.strip() for item in settings.jagx_mail_allowed_user_ids.split(",") if item.strip()}
+    if not allowed_users or user_id not in allowed_users:
+        return "This JagX AI account is not authorised to use the connected JagX Mail mailbox."
+    recipient = (to or "").strip()
+    subject = (subject or "").strip()
+    body = text or ""
+    if not re.fullmatch(r"[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+", recipient) or len(recipient) > 254:
+        return "Error: enter one valid recipient email address."
+    if not subject or len(subject) > 200 or "\\n" in subject or "\\r" in subject:
+        return "Error: subject must be 1–200 characters on one line."
+    if not body.strip() or len(body) > 25000:
+        return "Error: message text is required and must be at most 25,000 characters."
+    try:
+        with httpx.Client(timeout=25.0) as client:
+            response = client.post(
+                settings.jagx_mail_api_url,
+                headers={
+                    "Authorization": f"Bearer {settings.jagx_mail_api_key}",
+                    "Idempotency-Key": str(uuid.uuid4()),
+                },
+                json={"to": recipient, "subject": subject, "text": body},
+            )
+        if response.status_code not in (200, 202):
+            return f"JagX Mail rejected the send request (HTTP {response.status_code}): {response.text[:500]}"
+        result = response.json()
+        return f"JagX Mail accepted the email. Provider reference: {result.get('providerMessageId', 'pending')}"
+    except httpx.HTTPError as exc:
+        return f"JagX Mail request failed: {type(exc).__name__}"
 
 
 def _fetch_url(url: str, max_chars: int = 6000) -> str:
@@ -267,6 +306,27 @@ _register(Tool(
     },
     handler=_fetch_url,
     category="web",
+))
+
+_register(Tool(
+    name="send_email_via_jagx_mail",
+    description=(
+        "Send one email through the connected JagX Mail mailbox. This sends externally and "
+        "JagX Guard will hold it for the user's approval before sending. Only available to "
+        "the explicitly allowlisted JagX AI account."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "to": {"type": "string", "description": "One recipient email address."},
+            "subject": {"type": "string", "description": "Email subject."},
+            "text": {"type": "string", "description": "Plain-text email body."},
+        },
+        "required": ["to", "subject", "text"],
+    },
+    handler=_send_email_via_jagx_mail,
+    needs_user=True,
+    category="communications",
 ))
 
 _register(Tool(
