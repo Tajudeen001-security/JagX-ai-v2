@@ -177,6 +177,42 @@ def _send_email_via_jagx_mail(user_id: str, to: str, subject: str, text: str) ->
         return f"JagX Mail request failed: {type(exc).__name__}"
 
 
+def _list_jagx_mail_messages(user_id: str, folder: str = "inbox", limit: int = 10) -> str:
+    """Read a small, safe summary of the connected JagX Mail mailbox."""
+    if not settings.jagx_mail_api_key:
+        return "JagX Mail is not connected. Configure JAGX_MAIL_API_KEY on the JagX AI server."
+    allowed_users = {item.strip() for item in settings.jagx_mail_allowed_user_ids.split(",") if item.strip()}
+    if not allowed_users or user_id not in allowed_users:
+        return "This JagX AI account is not authorised to access the connected JagX Mail mailbox."
+    folder = folder if folder in ("inbox", "sent", "drafts", "archive") else "inbox"
+    limit = max(1, min(int(limit or 10), 25))
+    endpoint = settings.jagx_mail_api_url.rsplit("/", 1)[0] + "/messages"
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            response = client.get(
+                endpoint,
+                headers={"Authorization": f"Bearer {settings.jagx_mail_api_key}"},
+                params={"folder": folder, "limit": limit},
+            )
+        if response.status_code != 200:
+            return f"JagX Mail read request failed (HTTP {response.status_code}): {response.text[:400]}"
+        data = response.json()
+        rows = data.get("messages") or []
+        if not rows:
+            return f"JagX Mail {folder}: no messages found."
+        lines = [f"JagX Mail {folder} for {data.get('mailbox', {}).get('address', 'connected mailbox')}:"]
+        for item in rows:
+            recipients = ", ".join(item.get("to_addresses") or [])
+            lines.append(
+                f"- {item.get('subject') or '(no subject)'} | from {item.get('from_address', '')} "
+                f"| to {recipients} | {'unread' if not item.get('is_read') else 'read'} "
+                f"| id {item.get('id', '')}"
+            )
+        return "\\n".join(lines)[: settings.max_tool_output_chars]
+    except (httpx.HTTPError, ValueError) as exc:
+        return f"JagX Mail read request failed: {type(exc).__name__}"
+
+
 def _fetch_url(url: str, max_chars: int = 6000) -> str:
     if not settings.enable_web_tools:
         return "Web tools are disabled by the server operator."
@@ -325,6 +361,24 @@ _register(Tool(
         "required": ["to", "subject", "text"],
     },
     handler=_send_email_via_jagx_mail,
+    needs_user=True,
+    category="communications",
+))
+
+_register(Tool(
+    name="list_jagx_mail_messages",
+    description=(
+        "Read a limited list of message summaries from the explicitly connected JagX Mail mailbox. "
+        "This is read-only; do not claim to have opened full message bodies."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "folder": {"type": "string", "description": "inbox, sent, drafts or archive.", "default": "inbox"},
+            "limit": {"type": "integer", "description": "Number of summaries, 1–25.", "default": 10},
+        },
+    },
+    handler=_list_jagx_mail_messages,
     needs_user=True,
     category="communications",
 ))
