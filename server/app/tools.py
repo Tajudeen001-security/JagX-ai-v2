@@ -208,7 +208,7 @@ def _list_jagx_mail_messages(user_id: str, folder: str = "inbox", limit: int = 1
                 f"| to {recipients} | {'unread' if not item.get('is_read') else 'read'} "
                 f"| id {item.get('id', '')}"
             )
-        return "\\n".join(lines)[: settings.max_tool_output_chars]
+        return "\n".join(lines)[: settings.max_tool_output_chars]
     except (httpx.HTTPError, ValueError) as exc:
         return f"JagX Mail read request failed: {type(exc).__name__}"
 
