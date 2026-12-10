@@ -698,7 +698,12 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
                         tool_calls = event.get("tool_calls") or []
                         provider = event.get("provider", provider)
                         model_used = event.get("model", model_used)
+                # Some compatible providers return the completed assistant text
+                # only in the terminal event rather than emitting token events.
+                # Preserve that content so the public UI never receives an empty answer.
                 if not tool_calls:
+                    if not answer_parts and final_event.get("content"):
+                        answer_parts.append(str(final_event["content"]))
                     break
                 messages.append({
                     "role": "assistant",
