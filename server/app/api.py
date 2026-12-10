@@ -531,8 +531,38 @@ def list_approvals(status: str = "", user: dict = Depends(current_user)) -> dict
 def decide_approval(approval_id: str, body: ApprovalBody, user: dict = Depends(current_user)) -> dict:
     if body.status not in ("approved", "rejected"):
         raise HTTPException(status_code=400, detail="status must be approved or rejected.")
+
+    # Load and validate the user's own pending approval before changing state.
+    approval = next(
+        (item for item in db.list_approvals(user["id"]) if item.get("id") == approval_id),
+        None,
+    )
+    if not approval:
+        raise HTTPException(status_code=404, detail="Approval not found.")
+    if approval.get("status") != "pending":
+        raise HTTPException(status_code=409, detail="This approval has already been decided.")
+
+    # Commit the decision first so a retried HTTP request cannot send twice.
     db.decide_approval(user["id"], approval_id, body.status)
-    return {"ok": True}
+    if body.status == "rejected":
+        return {"ok": True, "status": "rejected", "executed": False}
+
+    action = str(approval.get("action") or "")
+    if action.startswith("send_email_via_jagx_mail"):
+        try:
+            arguments = json.loads(approval.get("detail") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            raise HTTPException(status_code=400, detail="The saved email request is invalid.")
+        if not isinstance(arguments, dict):
+            raise HTTPException(status_code=400, detail="The saved email request is invalid.")
+        result, ok = tools.execute("send_email_via_jagx_mail", arguments, user_id=user["id"])
+        return {
+            "ok": bool(ok),
+            "status": "approved",
+            "executed": bool(ok),
+            "result": result,
+        }
+    return {"ok": True, "status": "approved", "executed": False}
 
 
 # ---------------------------------------------------------------------------
