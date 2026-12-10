@@ -555,11 +555,12 @@ def decide_approval(approval_id: str, body: ApprovalBody, user: dict = Depends(c
             raise HTTPException(status_code=400, detail="The saved email request is invalid.")
         if not isinstance(arguments, dict):
             raise HTTPException(status_code=400, detail="The saved email request is invalid.")
-        result, ok = tools.execute("send_email_via_jagx_mail", arguments, user_id=user["id"])
+        result, tool_ok = tools.execute("send_email_via_jagx_mail", arguments, user_id=user["id"])
+        delivery_ok = bool(tool_ok) and result.startswith("JagX Mail accepted the email for ")
         return {
-            "ok": bool(ok),
+            "ok": delivery_ok,
             "status": "approved",
-            "executed": bool(ok),
+            "executed": delivery_ok,
             "result": result,
         }
     return {"ok": True, "status": "approved", "executed": False}
