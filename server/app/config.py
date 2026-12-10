@@ -75,6 +75,9 @@ class Settings:
 
     # --- auth ----------------------------------------------------------
     jwt_secret: str = field(default_factory=lambda: _env("JAGX_JWT_SECRET", ""))
+    # Public browser key is used only to ask Supabase Auth to validate a session.
+    supabase_url: str = field(default_factory=lambda: _env("JAGX_SUPABASE_URL", "https://xxxyqzuwvavqsccnlkxa.supabase.co"))
+    supabase_anon_key: str = field(default_factory=lambda: _env("JAGX_SUPABASE_ANON_KEY", ""))
     jwt_algorithm: str = "HS256"
     jwt_ttl_hours: int = field(default_factory=lambda: _env_int("JAGX_JWT_TTL_HOURS", 24 * 14))
     allow_signup: bool = field(default_factory=lambda: _env_bool("JAGX_ALLOW_SIGNUP", True))
