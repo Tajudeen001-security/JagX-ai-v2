@@ -240,6 +240,36 @@ def _read_jagx_mail_message(user_id: str, message_id: str) -> str:
         return f"JagX Mail message read failed: {type(exc).__name__}"
 
 
+
+def _create_jagx_mailbox(user_id: str, address: str) -> str:
+    """Provision an isolated JagX Mail mailbox for the authenticated JagX AI user."""
+    if not settings.jagx_mail_api_key or not settings.jagx_mail_api_url:
+        return "JagX Mail provisioning is not configured on the server."
+    local_part = (address or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]", local_part) or re.search(r"[._-]{2}", local_part):
+        return "Choose a 3–32 character address using lowercase letters, numbers, dots, hyphens or underscores."
+    endpoint = settings.jagx_mail_api_url.rsplit("/api/v1/mail/send", 1)[0] + "/api/v1/agent/mailbox/provision"
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            response = client.post(
+                endpoint,
+                headers={"Authorization": f"Bearer {settings.jagx_mail_api_key}"},
+                json={"userId": user_id, "address": local_part},
+            )
+        if response.status_code not in (200, 201, 202):
+            try:
+                detail = response.json().get("error", "JagX Mail rejected the provisioning request.")
+            except ValueError:
+                detail = "JagX Mail rejected the provisioning request."
+            return f"JagX Mail provisioning failed (HTTP {response.status_code}): {str(detail)[:300]}"
+        result = response.json()
+        mailbox = result.get("mailbox") or {}
+        if mailbox.get("status") != "active":
+            return f"JagX Mail created {mailbox.get('address', 'your mailbox')}, but setup is still pending. Ask me to retry activation later."
+        return f"Your private JagX Mail address is ready: {mailbox.get('address')}. It is linked to your JagX AI account; the internal service credential remains private."
+    except (httpx.HTTPError, ValueError) as exc:
+        return f"JagX Mail provisioning request failed: {type(exc).__name__}"
+
 def _fetch_url(url: str, max_chars: int = 6000) -> str:
     if not settings.enable_web_tools:
         return "Web tools are disabled by the server operator."
@@ -428,6 +458,27 @@ _register(Tool(
     needs_user=True,
     category="communications",
 ))
+
+
+_register(Tool(
+    name="create_jagx_mailbox",
+    description=(
+        "Create a separate JagX Mail address for the currently authenticated JagX AI user. "
+        "Ask the user which address name they want if it is not already clear. "
+        "Never reveal service credentials. Each JagX AI user receives an isolated mailbox."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "address": {"type": "string", "description": "Requested mailbox name without @jagxai.name.ng."},
+        },
+        "required": ["address"],
+    },
+    handler=_create_jagx_mailbox,
+    needs_user=True,
+    category="communications",
+))
+
 
 _register(Tool(
     name="run_code",
