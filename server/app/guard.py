@@ -46,6 +46,7 @@ SAFE_TOOLS = {
     "list_media",
     "list_jagx_mail_messages",
     "read_jagx_mail_message",
+    "create_jagx_mailbox",
 }
 
 # The four verbs that always wait for a human.
