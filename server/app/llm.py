@@ -101,7 +101,7 @@ def _rate_limit_delay(response: httpx.Response, body_text: str) -> float:
             return max(0.5, min(float(retry_after), 30.0))
         except ValueError:
             pass
-    match = re.search(r"try again in\\s+([0-9]+(?:\\.[0-9]+)?)\\s*s", body_text, re.IGNORECASE)
+    match = re.search(r"try again in\s+([0-9]+(?:\.[0-9]+)?)\s*s", body_text, re.IGNORECASE)
     if match:
         return max(0.5, min(float(match.group(1)), 30.0))
     return 3.0
