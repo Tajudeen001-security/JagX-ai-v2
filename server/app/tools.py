@@ -140,67 +140,66 @@ def _web_search(query: str, max_results: int = 5) -> str:
 
 
 def _send_email_via_jagx_mail(user_id: str, to: str, subject: str, text: str) -> str:
-    """Send through the user's explicitly connected JagX Mail API key.
-
-    JagX Guard classifies this as an outbound action and requires human approval.
-    The configured key is restricted to an allowlisted JagX AI account.
-    """
-    if not settings.jagx_mail_api_key:
-        return "JagX Mail is not connected. Configure JAGX_MAIL_API_KEY on the JagX AI server."
-    allowed_users = {item.strip() for item in settings.jagx_mail_allowed_user_ids.split(",") if item.strip()}
-    if not allowed_users or user_id not in allowed_users:
-        return "This JagX AI account is not authorised to use the connected JagX Mail mailbox."
+    """Send through the authenticated user's isolated JagX Mail mailbox."""
+    if not settings.jagx_mail_api_key or not settings.jagx_mail_api_url:
+        return "JagX Mail is not connected on the server."
     recipient = (to or "").strip()
     subject = (subject or "").strip()
     body = text or ""
-    if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", recipient) or len(recipient) > 254:
+    if not re.fullmatch(r"[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+", recipient) or len(recipient) > 254:
         return "Error: enter one valid recipient email address."
-    if not subject or len(subject) > 200 or "\n" in subject or "\r" in subject:
+    if not subject or len(subject) > 200 or "\\n" in subject or "\\r" in subject:
         return "Error: subject must be 1–200 characters on one line."
     if not body.strip() or len(body) > 25000:
         return "Error: message text is required and must be at most 25,000 characters."
+    endpoint = settings.jagx_mail_api_url.rsplit("/api/v1/mail/send", 1)[0] + "/api/v1/agent/mail"
     try:
         with httpx.Client(timeout=25.0) as client:
             response = client.post(
-                settings.jagx_mail_api_url,
+                endpoint,
                 headers={
                     "Authorization": f"Bearer {settings.jagx_mail_api_key}",
                     "Idempotency-Key": str(uuid.uuid4()),
                 },
-                json={"to": recipient, "subject": subject, "text": body},
+                json={"userId": user_id, "to": recipient, "subject": subject, "text": body},
             )
         if response.status_code not in (200, 202):
-            return f"JagX Mail rejected the send request (HTTP {response.status_code}): {response.text[:500]}"
+            try:
+                detail = response.json().get("error", "JagX Mail rejected the send request.")
+            except ValueError:
+                detail = "JagX Mail rejected the send request."
+            return f"JagX Mail rejected the send request (HTTP {response.status_code}): {str(detail)[:300]}"
         result = response.json()
         return f"JagX Mail accepted the email. Provider reference: {result.get('providerMessageId', 'pending')}"
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, ValueError) as exc:
         return f"JagX Mail request failed: {type(exc).__name__}"
 
 
 def _list_jagx_mail_messages(user_id: str, folder: str = "inbox", limit: int = 10) -> str:
-    """Read a small, safe summary of the connected JagX Mail mailbox."""
-    if not settings.jagx_mail_api_key:
-        return "JagX Mail is not connected. Configure JAGX_MAIL_API_KEY on the JagX AI server."
-    allowed_users = {item.strip() for item in settings.jagx_mail_allowed_user_ids.split(",") if item.strip()}
-    if not allowed_users or user_id not in allowed_users:
-        return "This JagX AI account is not authorised to access the connected JagX Mail mailbox."
+    """List message summaries from only the authenticated user's JagX Mail mailbox."""
+    if not settings.jagx_mail_api_key or not settings.jagx_mail_api_url:
+        return "JagX Mail is not connected on the server."
     folder = folder if folder in ("inbox", "sent", "drafts", "archive") else "inbox"
     limit = max(1, min(int(limit or 10), 25))
-    endpoint = settings.jagx_mail_api_url.rsplit("/", 1)[0] + "/messages"
+    endpoint = settings.jagx_mail_api_url.rsplit("/api/v1/mail/send", 1)[0] + "/api/v1/agent/mail"
     try:
         with httpx.Client(timeout=20.0) as client:
             response = client.get(
                 endpoint,
                 headers={"Authorization": f"Bearer {settings.jagx_mail_api_key}"},
-                params={"folder": folder, "limit": limit},
+                params={"userId": user_id, "folder": folder, "limit": limit},
             )
         if response.status_code != 200:
-            return f"JagX Mail read request failed (HTTP {response.status_code}): {response.text[:400]}"
+            try:
+                detail = response.json().get("error", "JagX Mail read request failed.")
+            except ValueError:
+                detail = "JagX Mail read request failed."
+            return f"JagX Mail read request failed (HTTP {response.status_code}): {str(detail)[:300]}"
         data = response.json()
         rows = data.get("messages") or []
         if not rows:
             return f"JagX Mail {folder}: no messages found."
-        lines = [f"JagX Mail {folder} for {data.get('mailbox', {}).get('address', 'connected mailbox')}:"]
+        lines = [f"JagX Mail {folder} for {data.get('mailbox', {}).get('address', 'your mailbox')}:"] 
         for item in rows:
             recipients = ", ".join(item.get("to_addresses") or [])
             lines.append(
@@ -208,37 +207,37 @@ def _list_jagx_mail_messages(user_id: str, folder: str = "inbox", limit: int = 1
                 f"| to {recipients} | {'unread' if not item.get('is_read') else 'read'} "
                 f"| id {item.get('id', '')}"
             )
-        return "\n".join(lines)[: settings.max_tool_output_chars]
+        return "\\n".join(lines)[: settings.max_tool_output_chars]
     except (httpx.HTTPError, ValueError) as exc:
         return f"JagX Mail read request failed: {type(exc).__name__}"
 
 
 def _read_jagx_mail_message(user_id: str, message_id: str) -> str:
-    """Read plain text from one message in the user's connected JagX Mail mailbox."""
-    if not settings.jagx_mail_api_key:
-        return "JagX Mail is not connected. Configure JAGX_MAIL_API_KEY on the JagX AI server."
-    allowed_users = {item.strip() for item in settings.jagx_mail_allowed_user_ids.split(",") if item.strip()}
-    if not allowed_users or user_id not in allowed_users:
-        return "This JagX AI account is not authorised to access the connected JagX Mail mailbox."
+    """Read a message only from the authenticated user's isolated JagX Mail mailbox."""
+    if not settings.jagx_mail_api_key or not settings.jagx_mail_api_url:
+        return "JagX Mail is not connected on the server."
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", message_id or ""):
         return "Error: invalid JagX Mail message ID."
-    endpoint = settings.jagx_mail_api_url.rsplit("/", 1)[0] + "/messages/" + quote(message_id, safe="")
+    endpoint = settings.jagx_mail_api_url.rsplit("/api/v1/mail/send", 1)[0] + "/api/v1/agent/mail/messages/" + quote(message_id, safe="")
     try:
         with httpx.Client(timeout=20.0) as client:
-            response = client.get(endpoint, headers={"Authorization": f"Bearer {settings.jagx_mail_api_key}"})
+            response = client.get(
+                endpoint,
+                headers={"Authorization": f"Bearer {settings.jagx_mail_api_key}"},
+                params={"userId": user_id},
+            )
         if response.status_code != 200:
             return f"JagX Mail could not read this message (HTTP {response.status_code})."
         item = (response.json() or {}).get("message") or {}
         return (
-            f"JagX Mail message: {item.get('subject') or '(no subject)'}\n"
-            f"From: {item.get('from', '')}\n"
-            f"To: {', '.join(item.get('to') or [])}\n"
-            f"Received: {item.get('receivedAt') or item.get('createdAt') or ''}\n\n"
+            f"JagX Mail message: {item.get('subject') or '(no subject)'}\\n"
+            f"From: {item.get('from', '')}\\n"
+            f"To: {', '.join(item.get('to') or [])}\\n"
+            f"Received: {item.get('receivedAt') or item.get('sentAt') or item.get('createdAt') or ''}\\n\\n"
             f"{(item.get('text') or '')[: settings.max_tool_output_chars]}"
         )
     except (httpx.HTTPError, ValueError) as exc:
         return f"JagX Mail message read failed: {type(exc).__name__}"
-
 
 
 def _create_jagx_mailbox(user_id: str, address: str) -> str:
