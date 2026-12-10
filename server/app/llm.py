@@ -57,6 +57,24 @@ def _resolve_provider(preferred: str = "") -> ProviderConfig:
     return providers[0]
 
 
+def _provider_chain(preferred: str = "") -> list[ProviderConfig]:
+    """Return configured providers with the requested provider first, then failover order."""
+    providers = settings.providers()
+    if preferred:
+        selected = next((p for p in providers if p.name == preferred or p.model == preferred), None)
+        if selected:
+            return [selected] + [p for p in providers if p.name != selected.name]
+    return providers
+
+
+def _is_retryable_status(status_code: int) -> bool:
+    return status_code == 429 or status_code >= 500
+
+
+def _provider_failure(provider: ProviderConfig, reason: str) -> LLMError:
+    return LLMError(f"{provider.name}: {reason}")
+
+
 def _headers(provider: ProviderConfig) -> dict:
     headers = {"Content-Type": "application/json"}
     if provider.api_key:
@@ -134,71 +152,76 @@ def complete(
     max_tokens: Optional[int] = None,
     model: str = "",
 ) -> LLMResult:
-    """One non-streaming turn. Returns text and/or tool calls."""
-    provider = _resolve_provider(model)
-    body = _payload(
-        provider,
-        messages,
-        tools=tools,
-        temperature=settings.temperature if temperature is None else temperature,
-        max_tokens=max_tokens or settings.max_tokens,
-        stream=False,
-    )
-    url = f"{provider.base_url.rstrip('/')}/chat/completions"
-    try:
-        with httpx.Client(timeout=settings.request_timeout) as client:
-            resp = None
-            for attempt in range(2):
-                resp = client.post(url, headers=_headers(provider), json=body)
-                if resp.status_code == 429 and attempt == 0:
-                    delay = _rate_limit_delay(resp, resp.text)
-                    logger.warning("%s rate limited; retrying once after %.1fs", provider.name, delay)
-                    time.sleep(delay)
-                    continue
-                break
-    except httpx.HTTPError as exc:
-        raise LLMError(f"{provider.name} request failed: {type(exc).__name__}") from exc
-
-    if resp is None:
-        raise LLMError(f"{provider.name} did not return a response")
-    if resp.status_code == 429:
-        raise _rate_limit_error(provider)
-    if resp.status_code >= 400:
-        raise LLMError(f"{provider.name} returned HTTP {resp.status_code}: {resp.text[:400]}")
-
-    try:
-        data = resp.json()
-        choice = (data.get("choices") or [{}])[0]
-        message = choice.get("message") or {}
-    except (ValueError, IndexError, AttributeError) as exc:
-        raise LLMError(f"{provider.name} returned a malformed response") from exc
-
-    calls: list[ToolCall] = []
-    for i, raw in enumerate(message.get("tool_calls") or []):
-        fn = raw.get("function") or {}
-        name = fn.get("name")
-        if not name:
+    """Try the preferred provider, then automatically fail over through configured providers."""
+    providers = _provider_chain(model)
+    if not providers:
+        raise LLMError("No LLM provider is configured. Add a provider API key or start a local model.")
+    failures: list[str] = []
+    for provider in providers:
+        body = _payload(
+            provider, messages, tools=tools,
+            temperature=settings.temperature if temperature is None else temperature,
+            max_tokens=max_tokens or settings.max_tokens, stream=False,
+        )
+        url = f"{provider.base_url.rstrip('/')}/chat/completions"
+        try:
+            with httpx.Client(timeout=settings.request_timeout) as client:
+                resp = None
+                for attempt in range(2):
+                    resp = client.post(url, headers=_headers(provider), json=body)
+                    if resp.status_code == 429 and attempt == 0:
+                        delay = _rate_limit_delay(resp, resp.text)
+                        logger.warning("%s rate limited; retrying once after %.1fs", provider.name, delay)
+                        time.sleep(delay)
+                        continue
+                    break
+        except httpx.HTTPError as exc:
+            failures.append(f"{provider.name}: network/timeout error ({type(exc).__name__})")
+            logger.warning("Provider %s failed; trying next configured provider", provider.name)
             continue
-        calls.append(
-            ToolCall(
-                id=raw.get("id") or f"call_{i}",
-                name=name,
-                arguments=_parse_arguments(fn.get("arguments")),
-            )
+
+        if resp is None:
+            failures.append(f"{provider.name}: no response")
+            continue
+        if resp.status_code >= 400:
+            if _is_retryable_status(resp.status_code):
+                failures.append(f"{provider.name}: HTTP {resp.status_code}")
+                logger.warning("Provider %s returned HTTP %s; trying next configured provider", provider.name, resp.status_code)
+                continue
+            # Authentication, invalid request, and permission errors are configuration
+            # problems; silently switching can hide a broken deployment.
+            raise LLMError(f"{provider.name} returned HTTP {resp.status_code}: {resp.text[:400]}")
+
+        try:
+            data = resp.json()
+            choice = (data.get("choices") or [{}])[0]
+            message = choice.get("message") or {}
+        except (ValueError, IndexError, AttributeError) as exc:
+            failures.append(f"{provider.name}: malformed response")
+            logger.warning("Provider %s returned malformed JSON; trying next provider", provider.name)
+            continue
+
+        calls: list[ToolCall] = []
+        for i, raw in enumerate(message.get("tool_calls") or []):
+            fn = raw.get("function") or {}
+            name = fn.get("name")
+            if name:
+                calls.append(ToolCall(
+                    id=raw.get("id") or f"call_{i}",
+                    name=name,
+                    arguments=_parse_arguments(fn.get("arguments")),
+                ))
+        content = message.get("content") or ""
+        if isinstance(content, list):
+            content = "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+        logger.info("JagX AI served request using provider=%s model=%s", provider.name, provider.model)
+        return LLMResult(
+            content=content.strip(), tool_calls=calls, provider=provider.name,
+            model=provider.model, finish_reason=choice.get("finish_reason") or "",
         )
 
-    content = message.get("content") or ""
-    if isinstance(content, list):
-        content = "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
-
-    return LLMResult(
-        content=content.strip(),
-        tool_calls=calls,
-        provider=provider.name,
-        model=provider.model,
-        finish_reason=choice.get("finish_reason") or "",
-    )
-
+    detail = "; ".join(failures[-4:])
+    raise LLMError("All configured AI providers are currently unavailable or rate-limited. " + detail)
 
 def stream_turn(
     messages: list[dict],
@@ -208,100 +231,92 @@ def stream_turn(
     max_tokens: Optional[int] = None,
     model: str = "",
 ) -> Iterator[dict]:
-    """Stream one agent turn, accumulating tool calls as they arrive.
-
-    Yields:
-      {"type": "token", "text": "..."}
-      {"type": "end", "content": str, "tool_calls": [ToolCall], "provider": str, "model": str}
-    """
-    provider = _resolve_provider(model)
-    body = _payload(
-        provider,
-        messages,
-        tools=tools,
-        temperature=settings.temperature if temperature is None else temperature,
-        max_tokens=max_tokens or settings.max_tokens,
-        stream=True,
-    )
-    url = f"{provider.base_url.rstrip('/')}/chat/completions"
-
-    content_parts: list[str] = []
-    pending: dict[int, dict] = {}
-
-    try:
-        with httpx.Client(timeout=settings.request_timeout) as client:
-            for attempt in range(2):
-                retry_delay = None
-                with client.stream("POST", url, headers=_headers(provider), json=body) as resp:
-                    if resp.status_code == 429:
-                        error_text = resp.read().decode("utf-8", "replace")[:1000]
-                        if attempt == 0:
-                            retry_delay = _rate_limit_delay(resp, error_text)
-                            logger.warning(
-                                "%s stream rate limited; retrying once after %.1fs",
-                                provider.name, retry_delay,
-                            )
-                        else:
-                            raise _rate_limit_error(provider)
-                    elif resp.status_code >= 400:
-                        error_text = resp.read().decode("utf-8", "replace")[:400]
-                        raise LLMError(f"{provider.name} returned HTTP {resp.status_code}: {error_text}")
-                    else:
-                        for line in resp.iter_lines():
-                            if not line:
-                                continue
-                            if line.startswith("data:"):
-                                line = line[5:].strip()
-                            if line == "[DONE]":
-                                break
-                            try:
-                                chunk = json.loads(line)
-                            except json.JSONDecodeError:
-                                continue
-                            choices = chunk.get("choices") or []
-                            if not choices:
-                                continue
-                            delta = choices[0].get("delta") or {}
-
-                            piece = delta.get("content")
-                            if isinstance(piece, str) and piece:
-                                content_parts.append(piece)
-                                yield {"type": "token", "text": piece}
-
-                            for raw in delta.get("tool_calls") or []:
-                                idx = raw.get("index", 0)
-                                slot = pending.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                                if raw.get("id"):
-                                    slot["id"] = raw["id"]
-                                fn = raw.get("function") or {}
-                                if fn.get("name"):
-                                    slot["name"] = fn["name"]
-                                if fn.get("arguments"):
-                                    slot["arguments"] += fn["arguments"]
-                        break
-                if retry_delay is not None:
-                    time.sleep(retry_delay)
-    except httpx.HTTPError as exc:
-        raise LLMError(f"{provider.name} stream failed: {type(exc).__name__}") from exc
-
-    calls = [
-        ToolCall(
-            id=slot["id"] or f"call_{idx}",
-            name=slot["name"],
-            arguments=_parse_arguments(slot["arguments"]),
+    """Stream from the first available provider; fail over before any output is emitted."""
+    providers = _provider_chain(model)
+    if not providers:
+        raise LLMError("No LLM provider is configured. Add a provider API key or start a local model.")
+    failures: list[str] = []
+    for provider in providers:
+        body = _payload(
+            provider, messages, tools=tools,
+            temperature=settings.temperature if temperature is None else temperature,
+            max_tokens=max_tokens or settings.max_tokens, stream=True,
         )
-        for idx, slot in sorted(pending.items())
-        if slot["name"]
-    ]
+        url = f"{provider.base_url.rstrip('/')}/chat/completions"
+        content_parts: list[str] = []
+        pending: dict[int, dict] = {}
+        try:
+            with httpx.Client(timeout=settings.request_timeout) as client:
+                for attempt in range(2):
+                    retry_delay = None
+                    with client.stream("POST", url, headers=_headers(provider), json=body) as resp:
+                        if resp.status_code == 429:
+                            error_text = resp.read().decode("utf-8", "replace")[:1000]
+                            if attempt == 0:
+                                retry_delay = _rate_limit_delay(resp, error_text)
+                                logger.warning("%s stream rate limited; retrying once after %.1fs", provider.name, retry_delay)
+                            else:
+                                failures.append(f"{provider.name}: HTTP 429 rate limit")
+                        elif resp.status_code >= 400:
+                            error_text = resp.read().decode("utf-8", "replace")[:400]
+                            if _is_retryable_status(resp.status_code):
+                                failures.append(f"{provider.name}: HTTP {resp.status_code}")
+                            else:
+                                raise LLMError(f"{provider.name} returned HTTP {resp.status_code}: {error_text}")
+                        else:
+                            for line in resp.iter_lines():
+                                if not line:
+                                    continue
+                                if line.startswith("data:"):
+                                    line = line[5:].strip()
+                                if line == "[DONE]":
+                                    break
+                                try:
+                                    chunk = json.loads(line)
+                                except json.JSONDecodeError:
+                                    continue
+                                choices = chunk.get("choices") or []
+                                if not choices:
+                                    continue
+                                delta = choices[0].get("delta") or {}
+                                piece = delta.get("content")
+                                if isinstance(piece, str) and piece:
+                                    content_parts.append(piece)
+                                    yield {"type": "token", "text": piece}
+                                for raw in delta.get("tool_calls") or []:
+                                    idx = raw.get("index", 0)
+                                    slot = pending.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                                    if raw.get("id"):
+                                        slot["id"] = raw["id"]
+                                    fn = raw.get("function") or {}
+                                    if fn.get("name"):
+                                        slot["name"] = fn["name"]
+                                    if fn.get("arguments"):
+                                        slot["arguments"] += fn["arguments"]
+                            calls = [
+                                ToolCall(id=slot["id"] or f"call_{idx}", name=slot["name"],
+                                         arguments=_parse_arguments(slot["arguments"]))
+                                for idx, slot in sorted(pending.items()) if slot["name"]
+                            ]
+                            logger.info("JagX AI stream served by provider=%s model=%s", provider.name, provider.model)
+                            yield {"type": "end", "content": "".join(content_parts).strip(),
+                                   "tool_calls": calls, "provider": provider.name, "model": provider.model}
+                            return
+                    if retry_delay is not None:
+                        time.sleep(retry_delay)
+                    elif failures and failures[-1].startswith(provider.name + ":"):
+                        break
+        except httpx.HTTPError as exc:
+            if content_parts:
+                raise LLMError(f"{provider.name} stream disconnected after output began ({type(exc).__name__})") from exc
+            failures.append(f"{provider.name}: network/timeout error ({type(exc).__name__})")
+        if content_parts:
+            # Never restart on another provider after exposing partial output to the user.
+            raise LLMError(f"{provider.name} stream failed after partial output; please retry.")
+        logger.warning("Provider %s unavailable; trying next configured provider", provider.name)
 
-    yield {
-        "type": "end",
-        "content": "".join(content_parts).strip(),
-        "tool_calls": calls,
-        "provider": provider.name,
-        "model": provider.model,
-    }
-
+    detail = "; ".join(failures[-4:])
+    raise LLMError("All configured AI providers are currently unavailable or rate-limited. " + detail)
 
 def health() -> dict:
     providers = settings.providers()
