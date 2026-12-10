@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import threading
 import time
 import uuid
+
+import httpx
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
@@ -33,16 +36,51 @@ router = APIRouter(prefix="/api")
 # ---------------------------------------------------------------------------
 # auth dependency
 # ---------------------------------------------------------------------------
+def _supabase_user_from_token(token: str) -> Optional[dict]:
+    """Verify the browser's Supabase session, then map its verified email to a JagX AI account."""
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        return None
+    try:
+        response = httpx.get(
+            settings.supabase_url.rstrip("/") + "/auth/v1/user",
+            headers={"apikey": settings.supabase_anon_key, "Authorization": f"Bearer {token}"},
+            timeout=8.0,
+        )
+        if response.status_code != 200:
+            return None
+        identity = response.json()
+        email = str(identity.get("email") or "").strip().lower()
+        if not email:
+            return None
+        user = db.get_user_by_email(email)
+        if user:
+            return user
+        # Supabase has already verified this identity. Create a JagX-side account
+        # with an unguessable password so existing per-user tools can use its ID.
+        try:
+            return db.create_user(email, security.hash_password(secrets.token_urlsafe(48)))
+        except Exception:
+            # Handle two simultaneous first requests for the same account.
+            return db.get_user_by_email(email)
+    except (httpx.HTTPError, ValueError, TypeError):
+        logger.exception("Supabase session verification failed")
+        return None
+
+
 def current_user(authorization: str = Header(default="")) -> dict:
     if not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Missing bearer token.")
     token = authorization.split(" ", 1)[1].strip()
     payload = security.decode_token(token)
-    if not payload:
-        raise HTTPException(status_code=401, detail="Invalid or expired token.")
-    user = db.get_user(payload.get("sub", ""))
+    if payload:
+        user = db.get_user(payload.get("sub", ""))
+        if user:
+            return user
+    # JagX AI's web app authenticates with Supabase. Verify the access token
+    # with Supabase Auth; never trust a client-supplied user ID or email.
+    user = _supabase_user_from_token(token)
     if not user:
-        raise HTTPException(status_code=401, detail="User no longer exists.")
+        raise HTTPException(status_code=401, detail="Invalid, expired, or unverified session.")
     return user
 
 
@@ -254,7 +292,17 @@ def chat(body: ChatBody, user: dict = Depends(current_user)) -> StreamingRespons
     else:
         conversation_id = db.create_conversation(user["id"], _title_from(message))["id"]
 
-    history = db.list_messages(conversation_id)
+    # The browser may supply its locally retained conversation turns. Accept
+    # only ordinary user/assistant text and bound it before passing to the model.
+    history = []
+    for item in (body.history or [])[-12:]:
+        if not isinstance(item, dict):
+            continue
+        role, content = item.get("role"), item.get("content")
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            history.append({"role": role, "content": content.strip()[:8000]})
+    if not history:
+        history = db.list_messages(conversation_id)
     db.add_message(conversation_id, "user", message)
 
     mode = body.mode if body.mode in ("loop", "council") else "loop"
