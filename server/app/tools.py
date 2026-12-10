@@ -146,9 +146,9 @@ def _send_email_via_jagx_mail(user_id: str, to: str, subject: str, text: str) ->
     recipient = (to or "").strip()
     subject = (subject or "").strip()
     body = text or ""
-    if not re.fullmatch(r"[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+", recipient) or len(recipient) > 254:
+    if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", recipient) or len(recipient) > 254:
         return "Error: enter one valid recipient email address."
-    if not subject or len(subject) > 200 or "\\n" in subject or "\\r" in subject:
+    if not subject or len(subject) > 200 or "\n" in subject or "\r" in subject:
         return "Error: subject must be 1–200 characters on one line."
     if not body.strip() or len(body) > 25000:
         return "Error: message text is required and must be at most 25,000 characters."
@@ -207,7 +207,7 @@ def _list_jagx_mail_messages(user_id: str, folder: str = "inbox", limit: int = 1
                 f"| to {recipients} | {'unread' if not item.get('is_read') else 'read'} "
                 f"| id {item.get('id', '')}"
             )
-        return "\\n".join(lines)[: settings.max_tool_output_chars]
+        return "\n".join(lines)[: settings.max_tool_output_chars]
     except (httpx.HTTPError, ValueError) as exc:
         return f"JagX Mail read request failed: {type(exc).__name__}"
 
@@ -230,10 +230,10 @@ def _read_jagx_mail_message(user_id: str, message_id: str) -> str:
             return f"JagX Mail could not read this message (HTTP {response.status_code})."
         item = (response.json() or {}).get("message") or {}
         return (
-            f"JagX Mail message: {item.get('subject') or '(no subject)'}\\n"
-            f"From: {item.get('from', '')}\\n"
-            f"To: {', '.join(item.get('to') or [])}\\n"
-            f"Received: {item.get('receivedAt') or item.get('sentAt') or item.get('createdAt') or ''}\\n\\n"
+            f"JagX Mail message: {item.get('subject') or '(no subject)'}\n"
+            f"From: {item.get('from', '')}\n"
+            f"To: {', '.join(item.get('to') or [])}\n"
+            f"Received: {item.get('receivedAt') or item.get('sentAt') or item.get('createdAt') or ''}\n\n"
             f"{(item.get('text') or '')[: settings.max_tool_output_chars]}"
         )
     except (httpx.HTTPError, ValueError) as exc:
