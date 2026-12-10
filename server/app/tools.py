@@ -143,14 +143,14 @@ def _send_email_via_jagx_mail(user_id: str, to: Any, subject: str, text: str) ->
     """Send to one or more recipients through the authenticated user's isolated JagX Mail mailbox."""
     if not settings.jagx_mail_api_key or not settings.jagx_mail_api_url:
         return "JagX Mail is not connected on the server."
-    raw_recipients = to if isinstance(to, list) else re.split(r"[,;\\n]+", str(to or ""))
+    raw_recipients = to if isinstance(to, list) else re.split(r"[,;\n]+", str(to or ""))
     recipients = list(dict.fromkeys(str(item).strip().lower() for item in raw_recipients if str(item).strip()))
     subject = (subject or "").strip()
     body = text or ""
-    email_pattern = re.compile(r"[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+")
+    email_pattern = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
     if not recipients or len(recipients) > 20 or any(len(item) > 254 or not email_pattern.fullmatch(item) for item in recipients):
         return "Error: provide 1–20 valid recipient email addresses."
-    if not subject or len(subject) > 200 or "\\n" in subject or "\\r" in subject:
+    if not subject or len(subject) > 200 or "\n" in subject or "\r" in subject:
         return "Error: subject must be 1–200 characters on one line."
     if not body.strip() or len(body) > 25000:
         return "Error: message text is required and must be at most 25,000 characters."
