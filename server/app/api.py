@@ -661,12 +661,24 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
         answer_parts: list[str] = []
         provider = ""
         model_used = ""
+        lower_message = message.lower()
+        math_request = (
+            any(term in lower_message for term in (
+                "math", "calculate", "compute", "solve", "evaluate", "simplify",
+                "differentiate", "derivative", "integrate", "integral", "factor",
+                "equation", "percentage", "percent", "ratio", "average", "probability",
+                "quadratic", "algebra", "geometry", "trigonometry", "velocity",
+                "acceleration", "force", "area", "volume", "perimeter", "how many",
+                "how much", "what is", "find x",
+            ))
+            or any(symbol in message for symbol in ("+", "−", "*", "/", "=", "%", "^", "×", "÷"))
+        )
         try:
-            # Public chat gets one narrowly scoped, read-only arithmetic tool.
+            # Only math requests receive the narrowly scoped arithmetic tool.
             # It cannot access web, accounts, mail, memory, or execute arbitrary code.
             calculator_schema = [
                 schema for schema in tools.schemas()
-                if schema.get("function", {}).get("name") == "calculator"
+                if math_request and schema.get("function", {}).get("name") == "calculator"
             ]
             for tool_round in range(3):
                 tool_calls = []
