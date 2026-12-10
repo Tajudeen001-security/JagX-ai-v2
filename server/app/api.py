@@ -64,6 +64,7 @@ class ChatBody(BaseModel):
     conversation_id: Optional[str] = None
     mode: str = "loop"  # loop | council
     model: str = ""
+    history: list[dict] = Field(default_factory=list)
 
 
 class ConversationPatch(BaseModel):
@@ -630,8 +631,20 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
                 "or private mailbox. Never request or expose passwords, API keys, or private credentials."
             ),
         },
-        {"role": "user", "content": message},
     ]
+    # Preserve only ordinary user/assistant turns. Never accept client-supplied
+    # system/developer roles, and bound both history length and message size.
+    for item in (body.history or [])[-12:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if role not in ("user", "assistant") or not isinstance(content, str):
+            continue
+        content = content.strip()
+        if content:
+            messages.append({"role": role, "content": content[:8000]})
+    messages.append({"role": "user", "content": message})
 
     def generate():
         yield _sse({"type": "conversation", "conversation_id": conversation_id, "title": _title_from(message)})
