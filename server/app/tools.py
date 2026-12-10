@@ -464,9 +464,15 @@ _register(Tool(
 _register(Tool(
     name="create_jagx_mailbox",
     description=(
-        "Create a separate JagX Mail address for the currently authenticated JagX AI user. "
-        "Ask the user which address name they want if it is not already clear. "
-        "Never reveal service credentials. Each JagX AI user receives an isolated mailbox."
+        "Provision the user's own private JagX Mail email address ending in @jagxai.name.ng. "
+        "This tool is specifically for requests such as 'Can I get a mail?', 'I need an email', "
+        "'create my email', 'give me a mailbox', or 'I want a JagX Mail address'. "
+        "If the user has not clearly chosen the name before @jagxai.name.ng, do NOT call this "
+        "tool yet; ask what name they want and give an example like tajudeen@jagxai.name.ng. "
+        "When a name is already provided, call this tool with only that local part. "
+        "The authenticated user identity is injected securely by the server; never request, "
+        "supply, or override a user ID. Never reveal service credentials. Each account gets "
+        "an isolated mailbox. Report success only when the returned mailbox status is active."
     ),
     parameters={
         "type": "object",
