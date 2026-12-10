@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
+import uuid
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -588,6 +590,92 @@ def put_settings(values: dict, user: dict = Depends(current_user)) -> dict:
 # ---------------------------------------------------------------------------
 # app factory
 # ---------------------------------------------------------------------------
+_PUBLIC_CHAT_LOCK = threading.Lock()
+_PUBLIC_CHAT_HITS: dict[str, list[float]] = {}
+
+
+def _public_chat_endpoint(request: Request, body: ChatBody):
+    """Unauthenticated, tool-free chat endpoint used by the public web workspace."""
+    if not settings.allow_public_chat:
+        raise HTTPException(status_code=403, detail="Public chat is currently disabled.")
+    message = (body.message or "").strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Message is empty.")
+    if len(message) > 8000:
+        raise HTTPException(status_code=413, detail="Message is too long (maximum 8,000 characters).")
+
+    client_ip = request.client.host if request.client else "unknown"
+    now = time.time()
+    window = 3600.0
+    limit = max(1, min(settings.public_chat_hourly_limit, 120))
+    with _PUBLIC_CHAT_LOCK:
+        hits = [stamp for stamp in _PUBLIC_CHAT_HITS.get(client_ip, []) if now - stamp < window]
+        if len(hits) >= limit:
+            raise HTTPException(status_code=429, detail="Public chat hourly limit reached. Please try again later.")
+        hits.append(now)
+        _PUBLIC_CHAT_HITS[client_ip] = hits
+        # Bound memory usage when many anonymous addresses visit the service.
+        if len(_PUBLIC_CHAT_HITS) > 5000:
+            for ip in list(_PUBLIC_CHAT_HITS)[:1000]:
+                _PUBLIC_CHAT_HITS.pop(ip, None)
+
+    conversation_id = (body.conversation_id or str(uuid.uuid4()))[:80]
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are JagX AI, the assistant in the JagX public chat workspace. "
+                "Be helpful, accurate, and concise. Do not claim to have performed actions "
+                "you have not performed. This public session has no connected user account "
+                "or private mailbox. Never request or expose passwords, API keys, or private credentials."
+            ),
+        },
+        {"role": "user", "content": message},
+    ]
+
+    def generate():
+        yield _sse({"type": "conversation", "conversation_id": conversation_id, "title": _title_from(message)})
+        yield _sse({"type": "meta", "mode": "public", "task_class": "chat"})
+        answer_parts: list[str] = []
+        provider = ""
+        model_used = ""
+        try:
+            # Public/guest chat intentionally has no tools. Authenticated users
+            # can use the full guarded agent after signing in.
+            for event in llm.stream_turn(
+                messages,
+                tools=[],
+                temperature=settings.temperature,
+                max_tokens=min(settings.max_tokens, 1200),
+                model=(body.model or "").strip(),
+            ):
+                if event.get("type") == "token":
+                    answer_parts.append(event.get("text", ""))
+                    yield _sse(event)
+                elif event.get("type") == "end":
+                    provider = event.get("provider", "")
+                    model_used = event.get("model", "")
+            answer = "".join(answer_parts).strip()
+            if answer:
+                yield _sse({"type": "answer", "text": answer})
+                yield _sse({"type": "done", "steps_used": 0, "provider": provider, "model": model_used})
+            else:
+                yield _sse({"type": "error", "message": "JagX AI returned an empty response. Please try again."})
+        except llm.LLMError as exc:
+            logger.warning("public chat provider error: %s", str(exc)[:300])
+            yield _sse({"type": "error", "message": "JagX AI could not reach its language model. Please try again shortly."})
+        except Exception:
+            logger.exception("public chat failed")
+            yield _sse({"type": "error", "message": "JagX AI encountered an unexpected error. Please try again."})
+        yield _sse({"type": "end"})
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
+
+
 def create_app() -> FastAPI:
     db.init_db()
     app = FastAPI(title=APP_NAME, version=VERSION, docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -600,6 +688,11 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(router)
+
+    # The deployed public workspace calls /public-chat (without the /api prefix).
+    # Keep /api/public-chat as a compatibility alias for API clients.
+    app.add_api_route("/public-chat", _public_chat_endpoint, methods=["POST"])
+    app.add_api_route("/api/public-chat", _public_chat_endpoint, methods=["POST"])
 
     # The multimodal surface lives in its own router (media_api.py) to keep this
     # module readable; it is mounted here so create_app() always returns the
