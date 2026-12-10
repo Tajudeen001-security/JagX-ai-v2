@@ -661,21 +661,60 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
         provider = ""
         model_used = ""
         try:
-            # Public/guest chat intentionally has no tools. Authenticated users
-            # can use the full guarded agent after signing in.
-            for event in llm.stream_turn(
-                messages,
-                tools=[],
-                temperature=settings.temperature,
-                max_tokens=min(settings.max_tokens, 1200),
-                model=(body.model or "").strip(),
-            ):
-                if event.get("type") == "token":
-                    answer_parts.append(event.get("text", ""))
-                    yield _sse(event)
-                elif event.get("type") == "end":
-                    provider = event.get("provider", "")
-                    model_used = event.get("model", "")
+            # Public chat gets one narrowly scoped, read-only arithmetic tool.
+            # It cannot access web, accounts, mail, memory, or execute arbitrary code.
+            calculator_schema = [
+                schema for schema in tools.schemas()
+                if schema.get("function", {}).get("name") == "calculator"
+            ]
+            for tool_round in range(3):
+                tool_calls = []
+                final_event = {}
+                for event in llm.stream_turn(
+                    messages,
+                    tools=calculator_schema if tool_round < 2 else [],
+                    temperature=settings.temperature,
+                    max_tokens=min(settings.max_tokens, 1600),
+                    model=(body.model or "").strip(),
+                ):
+                    if event.get("type") == "token":
+                        answer_parts.append(event.get("text", ""))
+                        yield _sse(event)
+                    elif event.get("type") == "end":
+                        final_event = event
+                        tool_calls = event.get("tool_calls") or []
+                        provider = event.get("provider", provider)
+                        model_used = event.get("model", model_used)
+                if not tool_calls:
+                    break
+                messages.append({
+                    "role": "assistant",
+                    "content": final_event.get("content") or None,
+                    "tool_calls": [
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.name,
+                                "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                            },
+                        }
+                        for call in tool_calls
+                    ],
+                })
+                for call in tool_calls:
+                    if call.name != "calculator":
+                        observation = "This public session only permits the built-in calculator."
+                    else:
+                        observation, _ok = tools.execute(
+                            "calculator", call.arguments, user_id="public"
+                        )
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": observation[:1000],
+                    })
+                    yield _sse({"type": "tool_use", "tool": "calculator"})
             answer = "".join(answer_parts).strip()
             if answer:
                 yield _sse({"type": "answer", "text": answer})
