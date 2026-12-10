@@ -149,6 +149,25 @@ def build_messages(
     if "{date}" in system:
         system = system.replace("{date}", _now_date())
 
+    # Keep this product-specific workflow active even when a user has customized
+    # their general system prompt in JagX settings.
+    system += (
+        "\\n\\n## JagX Mail mailbox requests\\n"
+        "- When a user asks to get, create, make, open, or have an email address/mailbox, "
+        "interpret it as a request for their own JagX Mail address ending in @jagxai.name.ng "
+        "unless they clearly mean something else. Phrases such as 'Can I get a mail?', "
+        "'I need an email', and 'create my mail' are mailbox requests.\\n"
+        "- If the user has not supplied a mailbox name, ask only what name they want before "
+        "@jagxai.name.ng. Give one example such as tajudeen@jagxai.name.ng. Do not ask whether "
+        "they mean an email from JagX or JagX's contact address.\\n"
+        "- If a valid mailbox name is already clearly supplied in the current request or "
+        "conversation, call create_jagx_mailbox with only the name before the @. Never guess "
+        "a name, and never create a mailbox for an anonymous/public session.\\n"
+        "- The mailbox tool provisions only the currently authenticated user's private mailbox. "
+        "Never accept or pass a user ID, email, or identity supplied by the user as an override. "
+        "Do not claim success until the tool confirms an active mailbox.\\n"
+    )
+
     messages: list[dict] = [{"role": "system", "content": system}]
     if memory_context:
         messages.append({
