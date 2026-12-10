@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Optional
 
@@ -74,17 +76,42 @@ def _payload(
     max_tokens: int,
     stream: bool,
 ) -> dict:
+    # Groq's free/on-demand TPM allowance is easy to exhaust when the
+    # response reservation is large. Keep its output reservation bounded;
+    # other providers retain the configured limit.
+    effective_max_tokens = min(max_tokens, 1024) if provider.name == "groq" else max_tokens
     body: dict[str, Any] = {
         "model": provider.model,
         "messages": messages,
         "temperature": temperature,
-        "max_tokens": max_tokens,
+        "max_tokens": effective_max_tokens,
         "stream": stream,
     }
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
     return body
+
+
+def _rate_limit_delay(response: httpx.Response, body_text: str) -> float:
+    """Read the provider's suggested cooldown, with a safe bounded fallback."""
+    retry_after = response.headers.get("retry-after", "").strip()
+    if retry_after:
+        try:
+            return max(0.5, min(float(retry_after), 30.0))
+        except ValueError:
+            pass
+    match = re.search(r"try again in\\s+([0-9]+(?:\\.[0-9]+)?)\\s*s", body_text, re.IGNORECASE)
+    if match:
+        return max(0.5, min(float(match.group(1)), 30.0))
+    return 3.0
+
+
+def _rate_limit_error(provider: ProviderConfig) -> LLMError:
+    return LLMError(
+        f"{provider.name} is temporarily rate-limited. JagX waited and retried once, "
+        "but the limit is still active. Please try again shortly."
+    )
 
 
 def _parse_arguments(raw: Any) -> dict:
@@ -120,10 +147,22 @@ def complete(
     url = f"{provider.base_url.rstrip('/')}/chat/completions"
     try:
         with httpx.Client(timeout=settings.request_timeout) as client:
-            resp = client.post(url, headers=_headers(provider), json=body)
+            resp = None
+            for attempt in range(2):
+                resp = client.post(url, headers=_headers(provider), json=body)
+                if resp.status_code == 429 and attempt == 0:
+                    delay = _rate_limit_delay(resp, resp.text)
+                    logger.warning("%s rate limited; retrying once after %.1fs", provider.name, delay)
+                    time.sleep(delay)
+                    continue
+                break
     except httpx.HTTPError as exc:
         raise LLMError(f"{provider.name} request failed: {type(exc).__name__}") from exc
 
+    if resp is None:
+        raise LLMError(f"{provider.name} did not return a response")
+    if resp.status_code == 429:
+        raise _rate_limit_error(provider)
     if resp.status_code >= 400:
         raise LLMError(f"{provider.name} returned HTTP {resp.status_code}: {resp.text[:400]}")
 
@@ -191,41 +230,57 @@ def stream_turn(
 
     try:
         with httpx.Client(timeout=settings.request_timeout) as client:
-            with client.stream("POST", url, headers=_headers(provider), json=body) as resp:
-                if resp.status_code >= 400:
-                    text = resp.read().decode("utf-8", "replace")[:400]
-                    raise LLMError(f"{provider.name} returned HTTP {resp.status_code}: {text}")
-                for line in resp.iter_lines():
-                    if not line:
-                        continue
-                    if line.startswith("data:"):
-                        line = line[5:].strip()
-                    if line == "[DONE]":
+            for attempt in range(2):
+                retry_delay = None
+                with client.stream("POST", url, headers=_headers(provider), json=body) as resp:
+                    if resp.status_code == 429:
+                        error_text = resp.read().decode("utf-8", "replace")[:1000]
+                        if attempt == 0:
+                            retry_delay = _rate_limit_delay(resp, error_text)
+                            logger.warning(
+                                "%s stream rate limited; retrying once after %.1fs",
+                                provider.name, retry_delay,
+                            )
+                        else:
+                            raise _rate_limit_error(provider)
+                    elif resp.status_code >= 400:
+                        error_text = resp.read().decode("utf-8", "replace")[:400]
+                        raise LLMError(f"{provider.name} returned HTTP {resp.status_code}: {error_text}")
+                    else:
+                        for line in resp.iter_lines():
+                            if not line:
+                                continue
+                            if line.startswith("data:"):
+                                line = line[5:].strip()
+                            if line == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = choices[0].get("delta") or {}
+
+                            piece = delta.get("content")
+                            if isinstance(piece, str) and piece:
+                                content_parts.append(piece)
+                                yield {"type": "token", "text": piece}
+
+                            for raw in delta.get("tool_calls") or []:
+                                idx = raw.get("index", 0)
+                                slot = pending.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                                if raw.get("id"):
+                                    slot["id"] = raw["id"]
+                                fn = raw.get("function") or {}
+                                if fn.get("name"):
+                                    slot["name"] = fn["name"]
+                                if fn.get("arguments"):
+                                    slot["arguments"] += fn["arguments"]
                         break
-                    try:
-                        chunk = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
-
-                    piece = delta.get("content")
-                    if isinstance(piece, str) and piece:
-                        content_parts.append(piece)
-                        yield {"type": "token", "text": piece}
-
-                    for raw in delta.get("tool_calls") or []:
-                        idx = raw.get("index", 0)
-                        slot = pending.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                        if raw.get("id"):
-                            slot["id"] = raw["id"]
-                        fn = raw.get("function") or {}
-                        if fn.get("name"):
-                            slot["name"] = fn["name"]
-                        if fn.get("arguments"):
-                            slot["arguments"] += fn["arguments"]
+                if retry_delay is not None:
+                    time.sleep(retry_delay)
     except httpx.HTTPError as exc:
         raise LLMError(f"{provider.name} stream failed: {type(exc).__name__}") from exc
 
