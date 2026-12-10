@@ -139,16 +139,18 @@ def _web_search(query: str, max_results: int = 5) -> str:
     )
 
 
-def _send_email_via_jagx_mail(user_id: str, to: str, subject: str, text: str) -> str:
-    """Send through the authenticated user's isolated JagX Mail mailbox."""
+def _send_email_via_jagx_mail(user_id: str, to: Any, subject: str, text: str) -> str:
+    """Send to one or more recipients through the authenticated user's isolated JagX Mail mailbox."""
     if not settings.jagx_mail_api_key or not settings.jagx_mail_api_url:
         return "JagX Mail is not connected on the server."
-    recipient = (to or "").strip()
+    raw_recipients = to if isinstance(to, list) else re.split(r"[,;\\n]+", str(to or ""))
+    recipients = list(dict.fromkeys(str(item).strip().lower() for item in raw_recipients if str(item).strip()))
     subject = (subject or "").strip()
     body = text or ""
-    if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", recipient) or len(recipient) > 254:
-        return "Error: enter one valid recipient email address."
-    if not subject or len(subject) > 200 or "\n" in subject or "\r" in subject:
+    email_pattern = re.compile(r"[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+")
+    if not recipients or len(recipients) > 20 or any(len(item) > 254 or not email_pattern.fullmatch(item) for item in recipients):
+        return "Error: provide 1–20 valid recipient email addresses."
+    if not subject or len(subject) > 200 or "\\n" in subject or "\\r" in subject:
         return "Error: subject must be 1–200 characters on one line."
     if not body.strip() or len(body) > 25000:
         return "Error: message text is required and must be at most 25,000 characters."
@@ -161,7 +163,7 @@ def _send_email_via_jagx_mail(user_id: str, to: str, subject: str, text: str) ->
                     "Authorization": f"Bearer {settings.jagx_mail_api_key}",
                     "Idempotency-Key": str(uuid.uuid4()),
                 },
-                json={"userId": user_id, "to": recipient, "subject": subject, "text": body},
+                json={"userId": user_id, "to": recipients, "subject": subject, "text": body},
             )
         if response.status_code not in (200, 202):
             try:
@@ -170,10 +172,9 @@ def _send_email_via_jagx_mail(user_id: str, to: str, subject: str, text: str) ->
                 detail = "JagX Mail rejected the send request."
             return f"JagX Mail rejected the send request (HTTP {response.status_code}): {str(detail)[:300]}"
         result = response.json()
-        return f"JagX Mail accepted the email. Provider reference: {result.get('providerMessageId', 'pending')}"
+        return f"JagX Mail accepted the email for {', '.join(recipients)}. Provider reference: {result.get('providerMessageId', 'pending')}"
     except (httpx.HTTPError, ValueError) as exc:
         return f"JagX Mail request failed: {type(exc).__name__}"
-
 
 def _list_jagx_mail_messages(user_id: str, folder: str = "inbox", limit: int = 10) -> str:
     """List message summaries from only the authenticated user's JagX Mail mailbox."""
@@ -403,14 +404,14 @@ _register(Tool(
 _register(Tool(
     name="send_email_via_jagx_mail",
     description=(
-        "Send one email through the connected JagX Mail mailbox. This sends externally and "
+        "Send one email to one or more recipients (up to 20) through the connected JagX Mail mailbox. Separate addresses with commas or semicolons. This sends externally and "
         "JagX Guard will hold it for the user's approval before sending. The sender is the "
         "authenticated user's own isolated JagX Mail mailbox."
     ),
     parameters={
         "type": "object",
         "properties": {
-            "to": {"type": "string", "description": "One recipient email address."},
+            "to": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "maxItems": 20}], "description": "One or more recipient email addresses; comma-separated text or an array."},
             "subject": {"type": "string", "description": "Email subject."},
             "text": {"type": "string", "description": "Plain-text email body."},
         },
