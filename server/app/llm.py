@@ -72,14 +72,25 @@ def _is_retryable_status(status_code: int) -> bool:
 
 
 def _is_model_unavailable(status_code: int, body_text: str) -> bool:
-    """Treat model/plan availability errors as provider failover, not fatal auth errors."""
-    if status_code != 404:
-        return False
+    """Treat unavailable/degraded model endpoints as provider failover, not fatal config errors."""
     text = (body_text or "").lower()
-    return any(marker in text for marker in (
-        "model is unavailable", "model_not_found", "no endpoints found",
-        "not available for free", "provider returned error",
-    ))
+    if status_code == 404:
+        return any(marker in text for marker in (
+            "model is unavailable", "model_not_found", "no endpoints found",
+            "not available for free", "provider returned error",
+        ))
+    # NVIDIA can report a temporarily degraded serverless function as HTTP 400.
+    # This is an endpoint availability condition, not a malformed JagX request;
+    # allow the configured provider chain (Groq/OpenRouter/local) to continue.
+    if status_code == 400:
+        return any(marker in text for marker in (
+            "degraded function cannot be invoked",
+            "function is degraded",
+            "function status is degraded",
+            "endpoint is degraded",
+            "temporarily unavailable",
+        ))
+    return False
 
 
 def _provider_failure(provider: ProviderConfig, reason: str) -> LLMError:
