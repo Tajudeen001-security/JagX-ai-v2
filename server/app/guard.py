@@ -49,6 +49,7 @@ SAFE_TOOLS = {
     "list_media",
     "list_jagx_mail_messages",
     "read_jagx_mail_message",
+    "find_jagx_mail_verification_code",
     "create_jagx_mailbox",
 }
 
