@@ -527,6 +527,38 @@ def run(
                 + ". Review them in the Approvals panel."
             )
 
+        # Runtime identity is authoritative application metadata, not something
+        # the language model should be expected to infer from its training.
+        identity_query = user_message.lower()
+        asks_runtime_identity = any(term in identity_query for term in (
+            "what model", "which model", "active model", "identify your model",
+            "model name", "what ai are you", "who are you running on",
+            "what are you running on", "which ai model",
+        ))
+        if asks_runtime_identity:
+            if provider and model_used:
+                provider_label = {
+                    "nvidia": "NVIDIA",
+                    "nvidia_fast": "NVIDIA",
+                    "openai": "OpenAI",
+                    "groq": "Groq",
+                    "openrouter": "OpenRouter",
+                    "deepseek": "DeepSeek",
+                    "ollama": "Ollama (local)",
+                    "llamacpp": "llama.cpp (local)",
+                    "vllm": "vLLM (local)",
+                }.get(provider, provider)
+                runtime_note = (
+                    f"\\n\\n**Verified runtime:** {provider_label} · `{model_used}`. "
+                    "This identifies the model that served this response."
+                )
+            else:
+                runtime_note = (
+                    "\\n\\n**Runtime identity:** The serving provider/model was not "
+                    "reported by the backend for this response, so I cannot verify it."
+                )
+            final_answer = (final_answer.rstrip() + runtime_note).strip()
+
         yield {"type": "answer", "text": final_answer}
         yield {
             "type": "done",
