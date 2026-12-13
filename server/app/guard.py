@@ -30,6 +30,9 @@ BLOCK = "block"
 SAFE_TOOLS = {
     "web_search",
     "fetch_url",
+    # Public social search is read-only; only public posts are queried.
+    "x_search",
+    "jagx_connect_search",
     "calculator",
     "recall",
     "list_memories",
