@@ -242,6 +242,74 @@ def _read_jagx_mail_message(user_id: str, message_id: str) -> str:
         return f"JagX Mail message read failed: {type(exc).__name__}"
 
 
+def _find_jagx_mail_verification_code(user_id: str, max_messages: int = 12) -> str:
+    """Find a recent verification code in the authenticated user's own inbox.
+
+    Only returns a code when explicitly requested. Never returns full email
+    bodies or follows links/attachments.
+    """
+    if not settings.jagx_mail_api_key or not settings.jagx_mail_api_url:
+        return "JagX Mail is not connected on the server."
+    endpoint = settings.jagx_mail_api_url.rsplit("/api/v1/mail/send", 1)[0] + "/api/v1/agent/mail"
+    limit = max(1, min(int(max_messages or 12), 25))
+    headers = {"Authorization": f"Bearer {settings.jagx_mail_api_key}"}
+    try:
+        with httpx.Client(timeout=25.0) as client:
+            response = client.get(
+                endpoint, headers=headers,
+                params={"userId": user_id, "folder": "inbox", "limit": limit},
+            )
+            if response.status_code != 200:
+                return f"JagX Mail inbox lookup failed (HTTP {response.status_code})."
+            data = response.json()
+            rows = data.get("messages") or []
+            if not rows:
+                return "JagX Mail inbox is empty; no verification email was found."
+            keywords = re.compile(
+                r"verify|verification|one.?time|otp|security|sign.?in|login|confirm|authentication|password reset|code",
+                re.IGNORECASE,
+            )
+            candidates = [
+                item for item in rows
+                if isinstance(item, dict)
+                and keywords.search(" ".join(str(item.get(k) or "") for k in ("subject", "from_address", "snippet", "preview")))
+                and item.get("id")
+            ]
+            if not candidates:
+                return "No recent verification or sign-in email was found in your JagX Mail inbox."
+            patterns = (
+                re.compile(r"(?i)(?:verification|security|login|sign.?in|one.?time|otp|confirmation|authentication|email)[^\dA-Z]{0,40}([A-Z0-9]{4,10})"),
+                re.compile(r"(?i)\bcode\b[^\dA-Z]{0,24}([A-Z0-9]{4,10})"),
+                re.compile(r"(?i)\b([A-Z0-9]{4,10})\b(?=[^\n]{0,45}(?:verification|sign.?in|login|one.?time|otp|code))"),
+            )
+            for item in candidates[:5]:
+                message_id = str(item.get("id") or "")
+                if not re.fullmatch(r"[0-9a-fA-F-]{36}", message_id):
+                    continue
+                detail = client.get(
+                    endpoint + "/messages/" + quote(message_id, safe=""),
+                    headers=headers, params={"userId": user_id},
+                )
+                if detail.status_code != 200:
+                    continue
+                message = (detail.json() or {}).get("message") or {}
+                body = "\n".join(str(message.get(k) or "") for k in ("text", "html", "subject"))
+                for pattern in patterns:
+                    match = pattern.search(body)
+                    if match:
+                        subject = str(message.get("subject") or item.get("subject") or "(no subject)")
+                        sender = str(message.get("from") or item.get("from_address") or "Unknown sender")
+                        received = str(message.get("receivedAt") or message.get("sentAt") or message.get("createdAt") or item.get("created_at") or "time unavailable")
+                        return (
+                            "Verification code found in your JagX Mail inbox.\n"
+                            f"Code: {match.group(1)}\nFrom: {sender}\nSubject: {subject}\nReceived: {received}\n"
+                            "This code is private; enter it only on the service you intended to sign in to."
+                        )
+            return "I found likely verification emails, but could not reliably identify a code. Open the relevant email in JagX Mail to inspect it."
+    except (httpx.HTTPError, ValueError) as exc:
+        return f"JagX Mail verification lookup failed: {type(exc).__name__}"
+
+
 def _create_jagx_mailbox(user_id: str, address: str) -> str:
     """Provision an isolated JagX Mail mailbox for the authenticated JagX AI user."""
     if not settings.jagx_mail_api_key or not settings.jagx_mail_api_url:
@@ -500,6 +568,25 @@ _register(Tool(
 
 
 _register(Tool(
+    name="find_jagx_mail_verification_code",
+    description=(
+        "Find a recent verification or sign-in code in the authenticated user's own JagX Mail inbox. "
+        "Use only when the user explicitly asks to retrieve a code sent to their mailbox. "
+        "Returns only the code and minimal email metadata, never the full message body. Read-only."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "max_messages": {"type": "integer", "description": "Maximum recent inbox messages to inspect (1-25).", "default": 12},
+        },
+    },
+    handler=_find_jagx_mail_verification_code,
+    needs_user=True,
+    category="communications",
+))
+
+
+_register(Tool(
     name="create_jagx_mailbox",
     description=(
         "Provision the user's own private JagX Mail email address ending in @jagxai.name.ng. "
@@ -631,6 +718,7 @@ def execute(name: str, arguments: dict, *, user_id: str) -> tuple[str, bool]:
             "send_email_via_jagx_mail",
             "list_jagx_mail_messages",
             "read_jagx_mail_message",
+            "find_jagx_mail_verification_code",
             "create_jagx_mailbox",
         }:
             account = db.get_user(user_id)
