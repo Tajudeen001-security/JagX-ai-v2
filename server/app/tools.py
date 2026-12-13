@@ -22,7 +22,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import db, embeddings, media_tools, sandbox
+from . import connect_search, db, embeddings, media_tools, sandbox, x_search
 from .config import settings
 
 logger = logging.getLogger("jagx.tools")
@@ -385,6 +385,42 @@ _register(Tool(
     },
     handler=_web_search,
     category="web",
+))
+
+_register(Tool(
+    name="x_search",
+    description=(
+        "Search recent public posts on X using the official X API. Use for live public conversations, reactions and breaking discussion. "
+        "Returns post text, author, timestamp, engagement metrics and original X links. Usually searches the last seven days."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Search query using supported X operators."},
+            "max_results": {"type": "integer", "description": "Maximum public posts to return (5-20).", "default": 10},
+        },
+        "required": ["query"],
+    },
+    handler=x_search.search_posts,
+    category="social",
+))
+
+_register(Tool(
+    name="jagx_connect_search",
+    description=(
+        "Search recent public posts on JagX Connect, the JagX social network. Use when users ask what Connect users are posting, discussing or reacting to. "
+        "Returns public post text, public profile name, timestamp and JagX Connect post links. Read-only; never accesses private messages or private groups."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Topic or phrase to find in public JagX Connect posts."},
+            "max_results": {"type": "integer", "description": "Maximum public posts to return (1-20).", "default": 10},
+        },
+        "required": ["query"],
+    },
+    handler=connect_search.search_posts,
+    category="social",
 ))
 
 _register(Tool(
