@@ -202,6 +202,14 @@ class Settings:
                 api_key=_env("OPENAI_API_KEY"),
                 model=_env("OPENAI_MODEL", "gpt-4o-mini"),
             ),
+            # NVIDIA hosted NIM endpoint. Kept disabled until the exposed key
+            # has been rotated and NVIDIA_ENABLED=true is set in the host.
+            ProviderConfig(
+                name="nvidia",
+                base_url=_env("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+                api_key=_env("NVIDIA_API_KEY") if _env_bool("NVIDIA_ENABLED", False) else "",
+                model=_env("NVIDIA_MODEL", "nvidia/nemotron-3.5-bolt-e4b"),
+            ),
             ProviderConfig(
                 name="groq",
                 base_url=_env("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
