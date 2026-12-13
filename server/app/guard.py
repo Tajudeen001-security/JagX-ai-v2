@@ -29,6 +29,7 @@ BLOCK = "block"
 # it is allowed unless it matches one of the boundary patterns below.
 SAFE_TOOLS = {
     "web_search",
+    "x_search",
     "fetch_url",
     "calculator",
     "recall",
