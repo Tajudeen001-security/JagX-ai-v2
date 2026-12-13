@@ -22,7 +22,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import db, embeddings, media_tools, sandbox
+from . import db, embeddings, media_tools, sandbox, x_search
 from .config import settings
 
 logger = logging.getLogger("jagx.tools")
