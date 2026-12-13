@@ -862,4 +862,9 @@ def create_app() -> FastAPI:
     def root() -> dict:
         return {"app": APP_NAME, "version": VERSION, "docs": "/api/docs", "health": "/api/health"}
 
+    # Compatibility health endpoint for hosting platforms and older clients.
+    @app.get("/health")
+    def root_health() -> dict:
+        return {"ok": True, "app": APP_NAME, "version": VERSION}
+
     return app
