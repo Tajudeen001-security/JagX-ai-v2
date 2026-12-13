@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+
+import psycopg
+from psycopg.rows import dict_row
 import threading
 import time
 import uuid
@@ -18,6 +21,31 @@ from .config import settings
 
 _local = threading.local()
 _write_lock = threading.Lock()
+
+
+class _PostgresConnection:
+    """Small SQLite-shaped adapter so the existing query layer can use Postgres."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def execute(self, sql: str, params=()):
+        sql = sql.replace("?", "%s")
+        sql = sql.replace("MAX(%s, strength * %s)", "GREATEST(%s, strength * %s)")
+        return self.raw.execute(sql, tuple(params))
+
+    def executescript(self, script: str) -> None:
+        for statement in script.split(";"):
+            statement = statement.strip()
+            if statement and not statement.upper().startswith("PRAGMA"):
+                self.execute(statement)
+
+    def commit(self) -> None:
+        self.raw.commit()
+
+    def rollback(self) -> None:
+        self.raw.rollback()
+
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -212,22 +240,57 @@ def db_path() -> Path:
     return settings.data_dir / "jagx.db"
 
 
-def connect() -> sqlite3.Connection:
-    """One connection per thread (SQLite objects are not thread-safe)."""
+def connect():
+    """One connection per thread; Postgres is used when JAGX_DATABASE_URL is set."""
     conn = getattr(_local, "conn", None)
     if conn is None:
-        conn = sqlite3.connect(str(db_path()), timeout=30, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
+        if settings.database_url:
+            conn = _PostgresConnection(psycopg.connect(settings.database_url, row_factory=dict_row))
+        else:
+            conn = sqlite3.connect(str(db_path()), timeout=30, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
         _local.conn = conn
     return conn
+
+
+def _migrate_local_sqlite(conn) -> None:
+    """Idempotently copy any surviving local SQLite rows into Postgres."""
+    source = settings.data_dir / "jagx.db"
+    if not source.is_file():
+        return
+    local = sqlite3.connect(str(source), timeout=10)
+    local.row_factory = sqlite3.Row
+    try:
+        names = [r[0] for r in local.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()]
+        for table in names:
+            if not table.replace("_", "").isalnum():
+                continue
+            columns = [r[1] for r in local.execute(f"PRAGMA table_info({table})").fetchall()]
+            if not columns:
+                continue
+            rows = local.execute(f"SELECT * FROM {table}").fetchall()
+            if not rows:
+                continue
+            column_sql = ", ".join(columns)
+            placeholders = ", ".join(["%s"] * len(columns))
+            statement = f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders}) ON CONFLICT DO NOTHING"
+            for row in rows:
+                conn.raw.execute(statement, tuple(row[c] for c in columns))
+        conn.commit()
+    finally:
+        local.close()
 
 
 def init_db() -> None:
     with _write_lock:
         conn = connect()
         conn.executescript(SCHEMA)
+        if settings.database_url:
+            _migrate_local_sqlite(conn)
         conn.commit()
 
 
@@ -771,9 +834,13 @@ def add_media(
     meta: Any = None,
 ) -> dict:
     _write(
-        "INSERT OR REPLACE INTO media (id, user_id, kind, source, filename, ext, mime, bytes,"
+        "INSERT INTO media (id, user_id, kind, source, filename, ext, mime, bytes,"
         " width, height, prompt, operation, backend, parent_id, meta, created_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        "user_id=excluded.user_id, kind=excluded.kind, source=excluded.source, filename=excluded.filename, "
+        "ext=excluded.ext, mime=excluded.mime, bytes=excluded.bytes, width=excluded.width, height=excluded.height, "
+        "prompt=excluded.prompt, operation=excluded.operation, backend=excluded.backend, "
+        "parent_id=excluded.parent_id, meta=excluded.meta, created_at=excluded.created_at",
         (
             asset_id,
             user_id,
