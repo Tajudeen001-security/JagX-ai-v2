@@ -83,6 +83,8 @@ def _connect_search_query(message: str) -> Optional[str]:
     """Return a focused query for explicit JagX Connect feed/search requests."""
     raw = re.sub(r"\s+", " ", (message or "").strip())
     low = raw.lower()
+    if re.search(r"\b(fix|improve|build|implement|add|enable|allow|update|redesign|change)\b", low) and not re.search(r"\b(?:please\s+)?(?:search|check|show|list|read)\b.{0,50}\b(?:now|right now)\b", low):
+        return None
     if not re.search(r"\b(jagx\s+connect|connect)\b", low):
         return None
     if not re.search(r"\b(check|search|look|browse|explore|show|find|latest|recent|what|see)\b", low):
@@ -109,18 +111,25 @@ def _connect_search_query(message: str) -> Optional[str]:
 
 def _is_verification_code_request(message: str) -> bool:
     low = (message or "").lower()
-    asks_for_code = re.search(r"\b(code|otp|one.?time|verification|verify)\b", low)
-    refers_to_mail = re.search(r"\b(mail|email|inbox|sent to me|sent me)\b", low)
-    asks_to_retrieve = re.search(r"\b(check|find|get|show|tell|read|retrieve|what is|what's)\b", low)
-    return bool(asks_for_code and refers_to_mail and asks_to_retrieve)
+    # Do not trigger an inbox read while the user is merely asking to build or
+    # enable this feature; require a direct retrieval request about a code.
+    if re.search(r"\b(fix|improve|build|implement|add|enable|allow|update|redesign|want to|i want|be able to)\b", low):
+        return False
+    direct_code_request = re.search(
+        r"\b(?:check|find|get|show|tell|read|retrieve|what is|what's)\b.{0,55}\b(?:code|otp|one.?time|verification)\b"
+        r"|\b(?:code|otp|one.?time|verification)\b.{0,55}\b(?:in|from|sent to|sent me|arrived in)\b.{0,25}\b(?:mail|email|inbox)\b",
+        low,
+    )
+    return bool(direct_code_request)
 
 
 def _is_mail_inbox_request(message: str) -> bool:
     low = (message or "").lower()
+    if re.search(r"\b(fix|improve|build|implement|add|enable|allow|update|redesign|want to|i want|be able to)\b", low):
+        return False
     return bool(
         re.search(r"\b(check|show|open|look at|read|list)\b", low)
-        and re.search(r"\b(mail|email|inbox)\b", low)
-        and not _is_verification_code_request(message)
+        and re.search(r"\b(my|the|jagx)?\s*(mail|email|inbox)\b", low)
     )
 
 
@@ -405,9 +414,14 @@ def run(
             observation = observation[: settings.max_tool_output_chars]
             evidence.append(f"[{tool_name}] {observation[:1200]}")
             try:
+                persisted_output = (
+                    "Verification code retrieved from the authenticated user's own inbox; code redacted from the run log."
+                    if tool_name == "find_jagx_mail_verification_code" and "Code:" in observation
+                    else observation
+                )
                 db.add_step(
                     run_id, steps_used, "tool", name=tool_name,
-                    payload=tool_args, output=observation, ok=ok,
+                    payload=tool_args, output=persisted_output, ok=ok,
                     duration_ms=duration_ms,
                 )
             except Exception:
