@@ -164,6 +164,11 @@ def health() -> dict:
         "embeddings": memory.stats("__probe__")["embedding_backend"],
         "storage": db.storage_status(),
         "integrations": {
+            "jagx_mail": {
+                "configured": bool(settings.jagx_mail_api_url and settings.jagx_mail_api_key),
+                "allowed_user_scope_configured": bool(settings.jagx_mail_allowed_user_ids),
+                "access": "authenticated_user_mailbox_only",
+            },
             "jagx_connect": {
                 "configured": bool(settings.jagx_connect_supabase_url and settings.jagx_connect_anon_key),
                 "access": "public_read_only",
@@ -716,7 +721,13 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
             "role": "system",
             "content": (
                 "You are JagX AI, the assistant in the JagX public chat workspace. "
-                "Be helpful, accurate, and concise. Do not claim to have performed actions "
+                "Be helpful, accurate, warm and concise. Answer the user's actual question first. "
+                "Do not roleplay as the user or mirror identity claims; introduce yourself as JagX AI by JagX and JRILICENSE when relevant. "
+                "For a request to check, search, browse or see what is happening on JagX Connect, use jagx_connect_search. "
+                "If no topic is specified, search query='latest' for the newest public posts. "
+                "Show progress while the search runs and include the returned post links. "
+                "JagX Connect search is public and read-only; never imply access to private messages or groups. "
+                "Do not claim to have performed actions "
                 "you have not performed. This public session has no connected user account "
                 "or private mailbox. Never request or expose passwords, API keys, or private credentials. "
                 "For mathematics, solve carefully rather than guessing: identify the givens, choose the correct "
@@ -766,9 +777,14 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
         try:
             # Only math requests receive the narrowly scoped arithmetic tool.
             # It cannot access web, accounts, mail, memory, or execute arbitrary code.
+            public_allowed_tools = {"calculator", "jagx_connect_search"}
             calculator_schema = [
                 schema for schema in tools.schemas()
-                if math_request and schema.get("function", {}).get("name") == "calculator"
+                if schema.get("function", {}).get("name") in public_allowed_tools
+                and (
+                    schema.get("function", {}).get("name") == "jagx_connect_search"
+                    or math_request
+                )
             ]
             for tool_round in range(3):
                 tool_calls = []
@@ -811,12 +827,14 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
                     ],
                 })
                 for call in tool_calls:
-                    if call.name != "calculator":
-                        observation = "This public session only permits the built-in calculator."
+                    if call.name not in public_allowed_tools:
+                        observation = "This public session only permits the built-in calculator and public JagX Connect search."
                     else:
                         observation, _ok = tools.execute(
-                            "calculator", call.arguments, user_id="public"
+                            call.name, call.arguments, user_id="public"
                         )
+                    yield _sse({"type": "tool_use", "tool": call.name})
+                    yield _sse({"type": "tool_result", "name": call.name, "ok": call.name in public_allowed_tools, "output": observation[:1200]})
                     messages.append({
                         "role": "tool",
                         "tool_call_id": call.id,
