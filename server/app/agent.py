@@ -113,7 +113,7 @@ def _is_verification_code_request(message: str) -> bool:
     low = (message or "").lower()
     # Do not trigger an inbox read while the user is merely asking to build or
     # enable this feature; require a direct retrieval request about a code.
-    if re.search(r"\b(fix|improve|build|implement|add|enable|allow|update|redesign|want to|i want|be able to)\b", low):
+    if re.search(r"\b(fix|improve|build|implement|add|enable|allow|update|redesign)\b", low):
         return False
     direct_code_request = re.search(
         r"\b(?:check|find|get|show|tell|read|retrieve|what is|what's)\b.{0,55}\b(?:code|otp|one.?time|verification)\b"
@@ -126,7 +126,7 @@ def _is_verification_code_request(message: str) -> bool:
 
 def _is_mail_inbox_request(message: str) -> bool:
     low = (message or "").lower()
-    if re.search(r"\b(fix|improve|build|implement|add|enable|allow|update|redesign|want to|i want|be able to)\b", low):
+    if re.search(r"\b(fix|improve|build|implement|add|enable|allow|update|redesign)\b", low):
         return False
     return bool(
         re.search(r"\b(check|show|open|look at|read|list)\b", low)
