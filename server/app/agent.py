@@ -120,7 +120,7 @@ def _is_verification_code_request(message: str) -> bool:
         r"|\b(?:code|otp|one.?time|verification)\b.{0,55}\b(?:in|from|sent to|sent me|arrived in)\b.{0,25}\b(?:mail|email|inbox)\b",
         low,
     )
-    mail_context = re.search(r"\b(mail|email|inbox)\b", low)
+    mail_context = re.search(r"\b(mails?|emails?|inbox)\b", low)
     return bool(direct_code_request and mail_context)
 
 
@@ -130,7 +130,7 @@ def _is_mail_inbox_request(message: str) -> bool:
         return False
     return bool(
         re.search(r"\b(check|show|open|look at|read|list)\b", low)
-        and re.search(r"\b(my|the|jagx)?\s*(mail|email|inbox)\b", low)
+        and re.search(r"\b(my|the|jagx)?\s*(mails?|emails?|inbox)\b", low)
     )
 
 
