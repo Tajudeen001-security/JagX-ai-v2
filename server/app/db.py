@@ -285,6 +285,16 @@ def _migrate_local_sqlite(conn) -> None:
         local.close()
 
 
+def storage_status() -> dict:
+    """Return a minimal live check of the configured persistence backend."""
+    backend = "postgresql" if settings.database_url else "sqlite"
+    try:
+        row = connect().execute("SELECT 1 AS ok").fetchone()
+        return {"backend": backend, "connected": bool(dict(row).get("ok"))}
+    except Exception:
+        return {"backend": backend, "connected": False}
+
+
 def init_db() -> None:
     with _write_lock:
         conn = connect()
