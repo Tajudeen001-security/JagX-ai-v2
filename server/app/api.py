@@ -162,6 +162,7 @@ def health() -> dict:
         "llm": llm.health(),
         "sandbox": sandbox.status(),
         "embeddings": memory.stats("__probe__")["embedding_backend"],
+        "storage": db.storage_status(),
         "jwt_secret_is_default": getattr(settings, "jwt_is_default", False),
     }
 
