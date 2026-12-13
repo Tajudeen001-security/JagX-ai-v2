@@ -240,17 +240,61 @@ def db_path() -> Path:
     return settings.data_dir / "jagx.db"
 
 
+def _new_postgres_connection():
+    """Open a resilient Postgres connection with TCP keepalives."""
+    raw = psycopg.connect(
+        settings.database_url,
+        row_factory=dict_row,
+        connect_timeout=10,
+        keepalives=1,
+        keepalives_idle=30,
+        keepalives_interval=10,
+        keepalives_count=3,
+    )
+    _local.last_db_check = time.monotonic()
+    return _PostgresConnection(raw)
+
+
+def _discard_postgres_connection(conn=None) -> None:
+    """Drop a possibly stale thread-local Postgres connection."""
+    current = conn or getattr(_local, "conn", None)
+    try:
+        if current is not None and isinstance(current, _PostgresConnection):
+            current.raw.close()
+    except Exception:
+        pass
+    _local.conn = None
+    _local.last_db_check = 0.0
+
+
 def connect():
-    """One connection per thread; Postgres is used when JAGX_DATABASE_URL is set."""
+    """Return a thread-local connection, refreshing stale Postgres sessions."""
     conn = getattr(_local, "conn", None)
-    if conn is None:
-        if settings.database_url:
-            conn = _PostgresConnection(psycopg.connect(settings.database_url, row_factory=dict_row))
+    if settings.database_url:
+        if conn is None or not isinstance(conn, _PostgresConnection):
+            conn = _new_postgres_connection()
+            _local.conn = conn
         else:
-            conn = sqlite3.connect(str(db_path()), timeout=30, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA foreign_keys=ON")
+            try:
+                if conn.raw.closed:
+                    raise psycopg.OperationalError("Postgres connection is closed")
+                # Managed Postgres can close idle sessions without notifying the
+                # client. A lightweight periodic ping catches that before the
+                # next application query turns into an HTTP 500.
+                if time.monotonic() - getattr(_local, "last_db_check", 0.0) >= 10:
+                    conn.raw.execute("SELECT 1").fetchone()
+                    _local.last_db_check = time.monotonic()
+            except psycopg.OperationalError:
+                _discard_postgres_connection(conn)
+                conn = _new_postgres_connection()
+                _local.conn = conn
+        return conn
+
+    if conn is None or isinstance(conn, _PostgresConnection):
+        conn = sqlite3.connect(str(db_path()), timeout=30, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
         _local.conn = conn
     return conn
 
@@ -305,8 +349,17 @@ def init_db() -> None:
 
 
 def _rows(sql: str, params: Iterable[Any] = ()) -> list[dict]:
-    cur = connect().execute(sql, tuple(params))
-    return [dict(r) for r in cur.fetchall()]
+    values = tuple(params)
+    for attempt in range(2):
+        try:
+            cur = connect().execute(sql, values)
+            return [dict(r) for r in cur.fetchall()]
+        except psycopg.OperationalError:
+            if not settings.database_url or attempt:
+                raise
+            # Reads are safe to retry after a dropped idle database session.
+            _discard_postgres_connection()
+    raise RuntimeError("Database read retry exhausted")
 
 
 def _row(sql: str, params: Iterable[Any] = ()) -> Optional[dict]:
