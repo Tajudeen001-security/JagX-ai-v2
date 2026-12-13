@@ -37,12 +37,17 @@ def search_posts(query: str, max_results: int = 10) -> str:
         "Authorization": f"Bearer {settings.jagx_connect_anon_key}",
         "Accept": "application/json",
     }
+    latest_only = safe_query.lower() in {
+        "latest", "recent", "latest posts", "recent posts", "public posts",
+        "latest public posts", "recent public posts", "feed", "all posts", "new posts",
+    }
     params = {
         "select": "id,user_id,content,image_url,video_url,created_at",
-        "content": f"ilike.*{safe_query}*",
         "order": "created_at.desc",
         "limit": str(limit),
     }
+    if not latest_only:
+        params["content"] = f"ilike.*{safe_query}*"
     try:
         with httpx.Client(timeout=min(float(settings.tool_timeout), 15.0)) as client:
             response = client.get(f"{base}/rest/v1/posts", headers=headers, params=params)
@@ -92,7 +97,10 @@ def search_posts(query: str, max_results: int = 10) -> str:
         return f"No public JagX Connect posts matched {query!r}."
 
     lines = [
-        f"Recent public JagX Connect posts matching: {query}",
+        (
+            "Latest public JagX Connect posts (newest first)."
+            if latest_only else f"Recent public JagX Connect posts matching: {query}"
+        ),
         "Source: JagX Connect public posts (read-only; public-read policies applied).",
         f"Returned {len(posts)} matching posts, ordered newest first.",
     ]
