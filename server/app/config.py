@@ -100,6 +100,9 @@ class Settings:
     tavily_api_key: str = field(default_factory=lambda: _env("TAVILY_API_KEY", ""))
     serper_api_key: str = field(default_factory=lambda: _env("SERPER_API_KEY", ""))
     enable_web_tools: bool = field(default_factory=lambda: _env_bool("JAGX_ENABLE_WEB_TOOLS", True))
+    # Read-only access to public JagX Connect posts. The anon key remains subject to Connect RLS.
+    jagx_connect_supabase_url: str = field(default_factory=lambda: _env("JAGX_CONNECT_SUPABASE_URL", "https://fwjxhozxlucaywpavznu.supabase.co"))
+    jagx_connect_anon_key: str = field(default_factory=lambda: _env("JAGX_CONNECT_SUPABASE_ANON_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ3anhob3p4bHVjYXl3cGF2em51Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE1ODcyNTIsImV4cCI6MjA5NzE2MzI1Mn0.RlyLyTfab2fe__AXpNbewKvb1mmeNs53IzLGLQwD75Y"))
 
     # --- JagX Mail integration (server-side only) ----------------------
     jagx_mail_api_url: str = field(default_factory=lambda: _env("JAGX_MAIL_API_URL", "https://jagx-mail.vercel.app/api/v1/mail/send"))
