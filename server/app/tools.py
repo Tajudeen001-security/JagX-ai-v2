@@ -278,9 +278,9 @@ def _find_jagx_mail_verification_code(user_id: str, max_messages: int = 12) -> s
             if not candidates:
                 return "No recent verification or sign-in email was found in your JagX Mail inbox."
             patterns = (
-                re.compile(r"(?i)(?:verification|security|login|sign.?in|one.?time|otp|confirmation|authentication|email)[^\dA-Z]{0,40}([A-Z0-9]{4,10})"),
-                re.compile(r"(?i)\bcode\b[^\dA-Z]{0,24}([A-Z0-9]{4,10})"),
-                re.compile(r"(?i)\b([A-Z0-9]{4,10})\b(?=[^\n]{0,45}(?:verification|sign.?in|login|one.?time|otp|code))"),
+                re.compile(r"(?i)(?:verification|security|login|sign.?in|one.?time|otp|confirmation|authentication|email)\s*(?:code)?\s*(?:is|:|=|-)?\s*([0-9]{4,10})"),
+                re.compile(r"(?i)\bcode\b\s*(?:is|:|=|-)?\s*([0-9]{4,10})"),
+                re.compile(r"(?i)\b([0-9]{4,10})\b(?=[^\n]{0,45}(?:verification|sign.?in|login|one.?time|otp|code))"),
             )
             for item in candidates[:5]:
                 message_id = str(item.get("id") or "")
