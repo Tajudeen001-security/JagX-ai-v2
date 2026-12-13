@@ -72,6 +72,7 @@ class Settings:
 
     # --- storage -------------------------------------------------------
     data_dir: Path = field(default_factory=lambda: Path(_env("JAGX_DATA_DIR", "data")))
+    database_url: str = field(default_factory=lambda: _env("JAGX_DATABASE_URL", ""))
 
     # --- auth ----------------------------------------------------------
     jwt_secret: str = field(default_factory=lambda: _env("JAGX_JWT_SECRET", ""))
