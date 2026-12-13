@@ -99,6 +99,8 @@ class Settings:
     # --- tools ---------------------------------------------------------
     tavily_api_key: str = field(default_factory=lambda: _env("TAVILY_API_KEY", ""))
     serper_api_key: str = field(default_factory=lambda: _env("SERPER_API_KEY", ""))
+    # Official X API bearer token. Server-side only; empty means X search is disabled.
+    x_api_bearer_token: str = field(default_factory=lambda: _env("JAGX_X_BEARER_TOKEN", ""))
     enable_web_tools: bool = field(default_factory=lambda: _env_bool("JAGX_ENABLE_WEB_TOOLS", True))
 
     # --- JagX Mail integration (server-side only) ----------------------
