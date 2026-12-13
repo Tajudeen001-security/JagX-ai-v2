@@ -10,6 +10,7 @@ DuckDuckGo; code runs in the local sandbox; memory is local SQLite.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import logging
 import operator
@@ -587,7 +588,22 @@ def execute(name: str, arguments: dict, *, user_id: str) -> tuple[str, bool]:
 
     args = dict(arguments or {})
     if tool.needs_user:
-        args["user_id"] = user_id
+        # JagX Mail identity must survive Render's ephemeral filesystem. Derive
+        # a stable, non-reversible account key from the verified local account
+        # email instead of using the random SQLite row ID.
+        if name in {
+            "send_email_via_jagx_mail",
+            "list_jagx_mail_messages",
+            "read_jagx_mail_message",
+            "create_jagx_mailbox",
+        }:
+            account = db.get_user(user_id)
+            email = str((account or {}).get("email") or "").strip().lower()
+            if not email:
+                return "JagX Mail cannot verify the signed-in account identity.", False
+            args["user_id"] = "usr_" + hashlib.sha256(email.encode("utf-8")).hexdigest()[:16]
+        else:
+            args["user_id"] = user_id
 
     allowed = set(tool.parameters.get("properties", {})) | ({"user_id"} if tool.needs_user else set())
     args = {k: v for k, v in args.items() if k in allowed}
