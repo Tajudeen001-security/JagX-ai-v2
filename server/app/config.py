@@ -196,19 +196,24 @@ class Settings:
                 local=True,
             ),
             # --- optional, pluggable, off unless a key is set -----------
+            # NVIDIA-hosted free inference endpoints are the primary cloud providers.
+            ProviderConfig(
+                name="nvidia",
+                base_url=_env("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+                api_key=_env("NVIDIA_API_KEY") if _env_bool("NVIDIA_ENABLED", False) else "",
+                model=_env("NVIDIA_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+            ),
+            ProviderConfig(
+                name="nvidia_fast",
+                base_url=_env("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+                api_key=_env("NVIDIA_API_KEY") if _env_bool("NVIDIA_ENABLED", False) else "",
+                model=_env("NVIDIA_FAST_MODEL", "nvidia/nemotron-3.5-bolt-e4b"),
+            ),
             ProviderConfig(
                 name="openai",
                 base_url=_env("OPENAI_BASE_URL", "https://api.openai.com/v1"),
                 api_key=_env("OPENAI_API_KEY"),
                 model=_env("OPENAI_MODEL", "gpt-4o-mini"),
-            ),
-            # NVIDIA hosted NIM endpoint. Kept disabled until the exposed key
-            # has been rotated and NVIDIA_ENABLED=true is set in the host.
-            ProviderConfig(
-                name="nvidia",
-                base_url=_env("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
-                api_key=_env("NVIDIA_API_KEY") if _env_bool("NVIDIA_ENABLED", False) else "",
-                model=_env("NVIDIA_MODEL", "nvidia/nemotron-3.5-bolt-e4b"),
             ),
             ProviderConfig(
                 name="groq",
