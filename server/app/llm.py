@@ -71,6 +71,17 @@ def _is_retryable_status(status_code: int) -> bool:
     return status_code == 429 or status_code >= 500
 
 
+def _is_model_unavailable(status_code: int, body_text: str) -> bool:
+    """Treat model/plan availability errors as provider failover, not fatal auth errors."""
+    if status_code != 404:
+        return False
+    text = (body_text or "").lower()
+    return any(marker in text for marker in (
+        "model is unavailable", "model_not_found", "no endpoints found",
+        "not available for free", "provider returned error",
+    ))
+
+
 def _provider_failure(provider: ProviderConfig, reason: str) -> LLMError:
     return LLMError(f"{provider.name}: {reason}")
 
@@ -184,8 +195,8 @@ def complete(
             failures.append(f"{provider.name}: no response")
             continue
         if resp.status_code >= 400:
-            if _is_retryable_status(resp.status_code):
-                failures.append(f"{provider.name}: HTTP {resp.status_code}")
+            if _is_retryable_status(resp.status_code) or _is_model_unavailable(resp.status_code, resp.text):
+                failures.append(f"{provider.name}: HTTP {resp.status_code} (model unavailable or provider busy)")
                 logger.warning("Provider %s returned HTTP %s; trying next configured provider", provider.name, resp.status_code)
                 continue
             # Authentication, invalid request, and permission errors are configuration
@@ -259,8 +270,8 @@ def stream_turn(
                                 failures.append(f"{provider.name}: HTTP 429 rate limit")
                         elif resp.status_code >= 400:
                             error_text = resp.read().decode("utf-8", "replace")[:400]
-                            if _is_retryable_status(resp.status_code):
-                                failures.append(f"{provider.name}: HTTP {resp.status_code}")
+                            if _is_retryable_status(resp.status_code) or _is_model_unavailable(resp.status_code, error_text):
+                                failures.append(f"{provider.name}: HTTP {resp.status_code} (model unavailable or provider busy)")
                             else:
                                 raise LLMError(f"{provider.name} returned HTTP {resp.status_code}: {error_text}")
                         else:
