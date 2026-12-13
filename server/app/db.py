@@ -283,6 +283,7 @@ def connect():
                 # next application query turns into an HTTP 500.
                 if time.monotonic() - getattr(_local, "last_db_check", 0.0) >= 10:
                     conn.raw.execute("SELECT 1").fetchone()
+                    conn.raw.commit()
                     _local.last_db_check = time.monotonic()
             except psycopg.OperationalError:
                 _discard_postgres_connection(conn)
