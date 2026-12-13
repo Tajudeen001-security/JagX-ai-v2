@@ -163,6 +163,16 @@ def health() -> dict:
         "sandbox": sandbox.status(),
         "embeddings": memory.stats("__probe__")["embedding_backend"],
         "storage": db.storage_status(),
+        "integrations": {
+            "jagx_connect": {
+                "configured": bool(settings.jagx_connect_supabase_url and settings.jagx_connect_anon_key),
+                "access": "public_read_only",
+            },
+            "x": {
+                "configured": bool(settings.x_api_bearer_token),
+                "access": "official_api_v2_public_search",
+            },
+        },
         "jwt_secret_is_default": getattr(settings, "jwt_is_default", False),
     }
 
