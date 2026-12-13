@@ -827,20 +827,27 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
                     ],
                 })
                 for call in tool_calls:
+                    # Emit the activity event before the network/database lookup so
+                    # the chat UI can show real progress while the search is running.
+                    yield _sse({"type": "tool_use", "tool": call.name})
                     if call.name not in public_allowed_tools:
                         observation = "This public session only permits the built-in calculator and public JagX Connect search."
+                        tool_ok = False
                     else:
-                        observation, _ok = tools.execute(
+                        observation, tool_ok = tools.execute(
                             call.name, call.arguments, user_id="public"
                         )
-                    yield _sse({"type": "tool_use", "tool": call.name})
-                    yield _sse({"type": "tool_result", "name": call.name, "ok": call.name in public_allowed_tools, "output": observation[:1200]})
+                    yield _sse({
+                        "type": "tool_result",
+                        "name": call.name,
+                        "ok": bool(tool_ok),
+                        "output": observation[:1200],
+                    })
                     messages.append({
                         "role": "tool",
                         "tool_call_id": call.id,
                         "content": observation[:1000],
                     })
-                    yield _sse({"type": "tool_use", "tool": "calculator"})
             answer = "".join(answer_parts).strip()
             if answer:
                 yield _sse({"type": "answer", "text": answer})
