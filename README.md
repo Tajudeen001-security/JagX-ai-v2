@@ -211,7 +211,7 @@ revisited after each observation. Goals add a second, coarser layer of planning.
 
 ### 3. Tool / function calling
 `server/app/tools.py` — native OpenAI-style tool schemas, executed through the Guard.
-Tools: `web_search` (keyless, with a local fallback), `x_search` (official X API v2 public-post search; server token required), `fetch_url`, `run_code
+Tools: `web_search` (keyless, with a local fallback), `fetch_url`, `run_code
 (sandboxed), `calculator`, `remember`, `recall`, `list_memories`, `write_file`,
 `read_file`, `list_files`, `goal_step`, plus the five multimodal tools
 (`generate_image`, `edit_image`, `understand_image`, `read_document`, `list_media`).
@@ -330,14 +330,6 @@ Everything is environment-driven; see `.env.example`. The important ones:
 | `JAGX_SANDBOX_TIMEOUT` | `10` | Sandbox seconds |
 | `JAGX_CRITIQUE_PASSES` | `2` | Self-critique passes per run |
 | `JAGX_X_BEARER_TOKEN` | empty | Optional server-side X API v2 Bearer Token; enables recent public-post search |
-
----
-
-## JagX Live Intelligence (X)
-
-JagX can search recent public X posts through the official X API v2 `recent search` endpoint. It returns post text, author, timestamp, engagement metrics and original post links. The endpoint generally covers the last seven days. The integration is read-only, does not scrape X webpages, and never accesses private accounts or DMs.
-
-Set `JAGX_X_BEARER_TOKEN` on the backend service in Render (never in the frontend). Create an approved developer app at [console.x.com](https://console.x.com). Leave the variable empty to keep X search disabled. X API reads are pay-per-use and billed per post returned; check the [official pricing page](https://docs.x.com/x-api/getting-started/pricing) before enabling. The tool caps each search at 20 results and only runs when relevant to the user request.
 
 ---
 
