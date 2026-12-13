@@ -22,7 +22,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import db, embeddings, media_tools, sandbox, x_search
+from . import db, embeddings, media_tools, sandbox
 from .config import settings
 
 logger = logging.getLogger("jagx.tools")
@@ -385,25 +385,6 @@ _register(Tool(
     },
     handler=_web_search,
     category="web",
-))
-
-_register(Tool(
-    name="x_search",
-    description=(
-        "Search recent public posts on X using the official X API. Use for live public conversations, reactions, breaking discussion and topic discovery. "
-        "Returns post text, author, timestamp, engagement metrics and original X links. Usually searches the last seven days. "
-        "Only use when the user asks about X, social reactions or live discussion; results are not a representative poll."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "query": {"type": "string", "description": "X search query using supported X operators."},
-            "max_results": {"type": "integer", "description": "Maximum public posts to return (5-20); each returned post may incur X API charges.", "default": 10},
-        },
-        "required": ["query"],
-    },
-    handler=x_search.search_posts,
-    category="social",
 ))
 
 _register(Tool(
