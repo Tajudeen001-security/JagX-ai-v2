@@ -47,6 +47,8 @@ def create_job(body: CreateJobBody, user: dict = Depends(current_user)) -> dict:
     conversation_id = body.conversation_id or ""
     if conversation_id and not db.get_conversation(user["id"], conversation_id):
         raise HTTPException(status_code=404, detail="Conversation not found.")
+    if not conversation_id:
+        conversation_id = db.create_conversation(user["id"], message[:60] or "Background task")["id"]
     mode = body.mode if body.mode in ("loop", "council") else "loop"
     history = []
     for item in body.history[-12:]:
@@ -104,8 +106,8 @@ def _execute(row: dict) -> None:
         conversation_id = row.get("conversation_id") or ""
         if not conversation_id:
             conversation_id = db.create_conversation(user_id, message[:60])["id"]
-        db.add_message(conversation_id, "user", message)
         history = payload.get("history") or db.list_messages(conversation_id)
+        db.add_message(conversation_id, "user", message)
         user_settings = db.get_settings(user_id)
         run_id = db.create_run(conversation_id, user_id, mode=row.get("mode") or "loop")
         db.update_background_job(job_id, run_id=run_id, progress={
