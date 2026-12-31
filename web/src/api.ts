@@ -8,6 +8,14 @@ import type {
 
 const TOKEN_KEY = "jagx_token";
 
+// Empty in local development: Vite proxies /api to the local FastAPI server.
+// Set VITE_JAGX_API_URL when the web app is hosted separately from the API.
+const API_ORIGIN = (import.meta.env.VITE_JAGX_API_URL || "").trim().replace(/\\/+$/, "");
+function apiUrl(path: string): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${API_ORIGIN}/api${normalized}`;
+}
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -32,7 +40,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`/api${path}`, { ...init, headers });
+  const res = await fetch(apiUrl(path), { ...init, headers });
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
@@ -153,7 +161,7 @@ export const api = {
     const token = getToken();
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch("/api/media/upload", {
+    const res = await fetch(apiUrl("/media/upload"), {
       method: "POST",
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: form,
@@ -172,12 +180,12 @@ export const api = {
 
 /** Absolute URL for an asset's raw bytes (used in <img src>). */
 export function mediaUrl(id: string): string {
-  return `/api/media/${id}/raw`;
+  return apiUrl(`/media/${encodeURIComponent(id)}/raw`);
 }
 
 /** Absolute URL for an asset's thumbnail. */
 export function mediaThumbUrl(id: string): string {
-  return `/api/media/${id}/thumb`;
+  return apiUrl(`/media/${encodeURIComponent(id)}/thumb`);
 }
 
 /**
@@ -195,7 +203,7 @@ export function streamChat(
 
   (async () => {
     try {
-      const res = await fetch("/api/chat", {
+      const res = await fetch(apiUrl("/chat"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
