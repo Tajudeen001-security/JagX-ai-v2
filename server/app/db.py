@@ -1064,19 +1064,31 @@ def claim_background_job() -> Optional[dict]:
 
 
 def request_background_job_control(user_id: str, job_id: str, action: str) -> Optional[dict]:
-    transitions = {"pause": ("running", "paused"), "resume": ("paused", "queued"), "cancel": ("queued", "cancelled")}
-    if action not in transitions:
-        return None
-    source, target = transitions[action]
     with _write_lock:
         conn = connect()
+        existing = conn.execute(
+            "SELECT status, started_at FROM background_jobs WHERE id=? AND user_id=?",
+            (job_id, user_id),
+        ).fetchone()
+        if not existing:
+            return None
+        current = dict(existing)
+        transitions = {
+            "pause": ("running", "paused"),
+            "resume": ("paused", "running" if current.get("started_at") else "queued"),
+            "cancel": (("queued", "running", "paused"), "cancelled"),
+        }
+        if action not in transitions:
+            return None
+        source, target = transitions[action]
+        if current["status"] not in (source if isinstance(source, tuple) else (source,)):
+            return None
         cur = conn.execute(
             "UPDATE background_jobs SET status=?, updated_at=?, finished_at=? "
             "WHERE id=? AND user_id=? AND status=?",
-            (target, _now(), _now() if target == "cancelled" else None, job_id, user_id, source),
+            (target, _now(), _now() if target == "cancelled" else None, job_id, user_id, current["status"]),
         )
         conn.commit()
         if cur.rowcount != 1:
             return None
     return get_background_job(user_id, job_id)
-
