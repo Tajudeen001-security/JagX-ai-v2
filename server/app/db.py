@@ -224,6 +224,25 @@ CREATE TABLE IF NOT EXISTS media (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_media_user ON media(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS background_jobs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL DEFAULT '',
+    run_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    mode TEXT NOT NULL DEFAULT 'loop',
+    payload TEXT NOT NULL DEFAULT '{}',
+    progress TEXT NOT NULL DEFAULT '{}',
+    result TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    started_at REAL,
+    finished_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_background_jobs_user ON background_jobs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_background_jobs_queue ON background_jobs(status, created_at ASC);
 """
 
 
@@ -971,3 +990,93 @@ def media_stats(user_id: str) -> dict:
         "total_count": (total or {}).get("n", 0),
         "total_bytes": (total or {}).get("b", 0),
     }
+
+# ---------------------------------------------------------------------------
+# durable background jobs
+# ---------------------------------------------------------------------------
+def create_background_job(user_id: str, payload: dict, mode: str = "loop", conversation_id: str = "") -> dict:
+    jid, ts = new_id("job"), _now()
+    _write(
+        "INSERT INTO background_jobs (id,user_id,conversation_id,status,mode,payload,progress,created_at,updated_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
+        (jid, user_id, conversation_id, "queued", mode, json.dumps(payload, ensure_ascii=False), "{}", ts, ts),
+    )
+    return get_background_job(user_id, jid) or {}
+
+
+def _decode_background_job(row: dict) -> dict:
+    try:
+        row["progress"] = json.loads(row.get("progress") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        row["progress"] = {}
+    row.pop("payload", None)
+    return row
+
+
+def get_background_job(user_id: str, job_id: str) -> Optional[dict]:
+    row = _row("SELECT * FROM background_jobs WHERE id=? AND user_id=?", (job_id, user_id))
+    return _decode_background_job(row) if row else None
+
+
+def get_background_job_internal(job_id: str) -> Optional[dict]:
+    return _row("SELECT * FROM background_jobs WHERE id=?", (job_id,))
+
+
+def list_background_jobs(user_id: str, limit: int = 50) -> list[dict]:
+    rows = _rows("SELECT * FROM background_jobs WHERE user_id=? ORDER BY created_at DESC LIMIT ?", (user_id, limit))
+    return [_decode_background_job(row) for row in rows]
+
+
+def update_background_job(job_id: str, *, status: Optional[str] = None, progress: Optional[dict] = None,
+                          result: Optional[str] = None, error: Optional[str] = None,
+                          run_id: Optional[str] = None, started_at: Optional[float] = None,
+                          finished_at: Optional[float] = None) -> None:
+    fields, values = [], []
+    for name, value in (("status", status), ("result", result), ("error", error),
+                        ("run_id", run_id), ("started_at", started_at), ("finished_at", finished_at)):
+        if value is not None:
+            fields.append(f"{name}=?")
+            values.append(value)
+    if progress is not None:
+        fields.append("progress=?")
+        values.append(json.dumps(progress, ensure_ascii=False))
+    fields.append("updated_at=?")
+    values.extend([_now(), job_id])
+    _write(f"UPDATE background_jobs SET {', '.join(fields)} WHERE id=?", values)
+
+
+def claim_background_job() -> Optional[dict]:
+    with _write_lock:
+        conn = connect()
+        row = conn.execute("SELECT id FROM background_jobs WHERE status='queued' ORDER BY created_at ASC LIMIT 1").fetchone()
+        if not row:
+            return None
+        job_id = dict(row)["id"]
+        cur = conn.execute(
+            "UPDATE background_jobs SET status='running', started_at=?, updated_at=? WHERE id=? AND status='queued'",
+            (_now(), _now(), job_id),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return None
+        conn.commit()
+        return _row("SELECT * FROM background_jobs WHERE id=?", (job_id,))
+
+
+def request_background_job_control(user_id: str, job_id: str, action: str) -> Optional[dict]:
+    transitions = {"pause": ("running", "paused"), "resume": ("paused", "queued"), "cancel": ("queued", "cancelled")}
+    if action not in transitions:
+        return None
+    source, target = transitions[action]
+    with _write_lock:
+        conn = connect()
+        cur = conn.execute(
+            "UPDATE background_jobs SET status=?, updated_at=?, finished_at=? "
+            "WHERE id=? AND user_id=? AND status=?",
+            (target, _now(), _now() if target == "cancelled" else None, job_id, user_id, source),
+        )
+        conn.commit()
+        if cur.rowcount != 1:
+            return None
+    return get_background_job(user_id, job_id)
+
