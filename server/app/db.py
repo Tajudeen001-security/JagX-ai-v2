@@ -1108,7 +1108,10 @@ def request_background_job_control(user_id: str, job_id: str, action: str) -> Op
         current = dict(existing)
         transitions = {
             "pause": ("running", "paused"),
-            "resume": ("paused", "running" if current.get("started_at") else "queued"),
+            # A resumed job is queued so a replacement Actions worker can claim it.
+            # If the original worker is still alive, it observes this non-paused state
+            # and continues at its next event boundary.
+            "resume": ("paused", "queued"),
             "cancel": (("queued", "running", "paused"), "cancelled"),
         }
         if action not in transitions:
