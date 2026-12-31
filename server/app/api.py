@@ -7,6 +7,7 @@ renders as the activity timeline.
 from __future__ import annotations
 
 import json
+import os
 import logging
 import secrets
 import threading
@@ -870,6 +871,10 @@ def _public_chat_endpoint(request: Request, body: ChatBody):
 
 
 def create_app() -> FastAPI:
+    # Vercel Functions have ephemeral local filesystems. Refuse to start with
+    # SQLite there; all instances and the Actions worker must share Postgres.
+    if os.environ.get("VERCEL") == "1" and not settings.database_url:
+        raise RuntimeError("JAGX_DATABASE_URL must point to shared PostgreSQL on Vercel.")
     db.init_db()
     app = FastAPI(title=APP_NAME, version=VERSION, docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(
