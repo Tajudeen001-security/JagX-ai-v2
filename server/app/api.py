@@ -881,6 +881,17 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(router)
+    from . import jobs as background_jobs
+    app.include_router(background_jobs.router)
+
+    @app.on_event("startup")
+    def _start_background_jobs() -> None:
+        if settings.enable_background_jobs:
+            background_jobs.start_worker()
+
+    @app.on_event("shutdown")
+    def _stop_background_jobs() -> None:
+        background_jobs.stop_worker()
 
     # The deployed public workspace calls /public-chat (without the /api prefix).
     # Keep /api/public-chat as a compatibility alias for API clients.
