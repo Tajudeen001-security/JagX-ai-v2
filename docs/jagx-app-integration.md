@@ -27,6 +27,10 @@ python -m venv .venv
 # source .venv/bin/activate
 
 pip install -r server/requirements.txt
+# Windows PowerShell:
+Copy-Item .env.example .env
+# macOS/Linux:
+# cp .env.example .env
 ```
 
 Create a root `.env` from `.env.example`. At minimum, set a unique JWT secret before exposing the API:
