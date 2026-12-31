@@ -57,3 +57,21 @@ def test_background_job_requires_authentication():
     client = TestClient(create_app())
     assert client.post("/api/jobs", json={"message": "Do work"}).status_code == 401
     assert client.get("/api/jobs").status_code == 401
+
+
+def test_worker_restart_marks_running_jobs_interrupted_without_requeueing():
+    from app import db
+
+    client = TestClient(create_app())
+    auth = _auth(client)
+    created = client.post("/api/jobs", headers=auth, json={"message": "A task that may have side effects"})
+    job_id = created.json()["job"]["id"]
+
+    db.update_background_job(job_id, status="running", started_at=1.0)
+    assert db.interrupt_stale_background_jobs() == 1
+
+    detail = client.get(f"/api/jobs/{job_id}", headers=auth).json()["job"]
+    assert detail["status"] == "interrupted"
+    assert detail["progress"]["stage"] == "interrupted"
+    assert "Review the conversation" in detail["error"]
+    assert db.interrupt_stale_background_jobs() == 0
