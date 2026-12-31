@@ -397,3 +397,10 @@ memory models and UX — and re-implements those capabilities as original code. 
 not copy proprietary code, weights or secrets, and it respects licenses and terms.
 The result is recognisably JagX: our own naming, our own architecture, our own design
 language.
+
+
+## Deployment: GitHub Actions + Vercel
+
+JagX AI V2's API is deployed to Vercel from the `server/` directory. Durable background jobs are processed by the scheduled GitHub Actions worker using the same Neon PostgreSQL database. Render is no longer the target deployment platform.
+
+See [the deployment guide](docs/deployment-github-vercel.md) for Vercel settings, required GitHub Actions secrets, provider configuration, worker behavior, and first-deployment checks.
