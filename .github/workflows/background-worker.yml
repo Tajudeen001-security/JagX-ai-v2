@@ -1,0 +1,66 @@
+name: JagX AI Background Worker
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jagx-ai-v2-background-worker
+  cancel-in-progress: false
+
+jobs:
+  process-one-job:
+    name: Process one queued JagX task
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      JAGX_DATABASE_URL: ${{ secrets.JAGX_DATABASE_URL }}
+      JAGX_DATA_DIR: /tmp/jagx-worker
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      NVIDIA_ENABLED: ${{ secrets.NVIDIA_ENABLED || 'true' }}
+      NVIDIA_MODEL: ${{ vars.NVIDIA_MODEL }}
+      NVIDIA_FAST_MODEL: ${{ vars.NVIDIA_FAST_MODEL }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+      SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+      JAGX_X_BEARER_TOKEN: ${{ secrets.JAGX_X_BEARER_TOKEN }}
+      JAGX_MAIL_API_KEY: ${{ secrets.JAGX_MAIL_API_KEY }}
+      JAGX_MAIL_ALLOWED_USER_IDS: ${{ vars.JAGX_MAIL_ALLOWED_USER_IDS }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+
+      - name: Install backend dependencies
+        working-directory: server
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate shared database configuration
+        shell: bash
+        run: |
+          if [[ -z "${JAGX_DATABASE_URL:-}" ]]; then
+            echo "::error::Add the JAGX_DATABASE_URL repository secret. The worker and Vercel API must share the same PostgreSQL database."
+            exit 1
+          fi
+
+      - name: Process one queued job
+        working-directory: server
+        run: python -m app.worker
