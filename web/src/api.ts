@@ -10,7 +10,7 @@ const TOKEN_KEY = "jagx_token";
 
 // Empty in local development: Vite proxies /api to the local FastAPI server.
 // Set VITE_JAGX_API_URL when the web app is hosted separately from the API.
-const API_ORIGIN = (import.meta.env.VITE_JAGX_API_URL || "").trim().replace(/\\/+$/, "");
+const API_ORIGIN = (import.meta.env.VITE_JAGX_API_URL || "").trim().replace(/\/+$/, "");
 function apiUrl(path: string): string {
   const normalized = path.startsWith("/") ? path : `/${path}`;
   return `${API_ORIGIN}/api${normalized}`;
