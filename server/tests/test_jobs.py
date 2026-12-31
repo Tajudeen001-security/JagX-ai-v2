@@ -75,3 +75,22 @@ def test_worker_restart_marks_running_jobs_interrupted_without_requeueing():
     assert detail["progress"]["stage"] == "interrupted"
     assert "Review the conversation" in detail["error"]
     assert db.interrupt_stale_background_jobs() == 0
+
+
+def test_one_shot_worker_exits_when_queue_is_empty(monkeypatch):
+    from app import jobs
+
+    monkeypatch.setattr(jobs.db, "claim_background_job", lambda: None)
+    assert jobs.run_one() is False
+
+
+def test_one_shot_worker_executes_only_the_claimed_job(monkeypatch):
+    from app import jobs
+
+    claimed = {"id": "job-one"}
+    seen = []
+    monkeypatch.setattr(jobs.db, "claim_background_job", lambda: claimed)
+    monkeypatch.setattr(jobs, "_execute", lambda row: seen.append(row["id"]))
+
+    assert jobs.run_one() is True
+    assert seen == ["job-one"]
