@@ -168,6 +168,25 @@ JagX auto-detects it. Nothing else to configure — no key, no account, no cost.
 **Prefer vLLM or llama.cpp?** Both expose an OpenAI-compatible server; set
 `VLLM_BASE_URL` or `LLAMACPP_BASE_URL` to that endpoint and JagX uses it.
 
+### 5. Optional NVIDIA NIM / Nemotron cloud provider
+
+NVIDIA provides hosted model endpoints through [build.nvidia.com](https://build.nvidia.com/explore/discover). Its API catalog currently labels selected model endpoints as free for development/prototyping. This is not a promise of unlimited production capacity: each model has its own availability, rate limits, terms and endpoint lifecycle.
+
+1. Create an NVIDIA API key in the NVIDIA API Catalog.
+2. Put it in the V2 server's environment only (Render environment variables or the local V2 root `.env`).
+3. Set:
+
+```dotenv
+NVIDIA_ENABLED=true
+NVIDIA_API_KEY=your_nvidia_key
+NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
+NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
+NVIDIA_FAST_MODEL=nvidia/nemotron-3.5-bolt-e4b
+```
+
+JagX already has NVIDIA provider entries in its backend provider chain. Local Ollama/llama.cpp/vLLM remain first; NVIDIA is an optional hosted fallback. The app does not need or receive the NVIDIA key. Never paste it into Flutter, website JavaScript, a committed `.env`, or a public issue.
+
+
 ### 4. Run with no model at all
 
 ```bash
