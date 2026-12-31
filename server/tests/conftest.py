@@ -15,6 +15,7 @@ os.environ["JAGX_DATA_DIR"] = _TMP
 os.environ["JAGX_JWT_SECRET"] = "test-secret-not-for-production-use-only-in-tests-0123456789"
 os.environ["JAGX_ENABLE_WEB_TOOLS"] = "false"
 os.environ["JAGX_ENABLE_CODE_EXECUTION"] = "true"
+os.environ["JAGX_ENABLE_BACKGROUND_JOBS"] = "false"
 os.environ["JAGX_SANDBOX_TIMEOUT"] = "5"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
