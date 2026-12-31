@@ -999,7 +999,7 @@ def create_background_job(user_id: str, payload: dict, mode: str = "loop", conve
     _write(
         "INSERT INTO background_jobs (id,user_id,conversation_id,status,mode,payload,progress,created_at,updated_at)"
         " VALUES (?,?,?,?,?,?,?,?,?)",
-        (jid, user_id, conversation_id, "queued", mode, json.dumps(payload, ensure_ascii=False), "{}", ts, ts),
+        (jid, user_id, conversation_id, "queued", mode, json.dumps(payload, ensure_ascii=False), json.dumps({"stage": "queued", "title": payload.get("message", "")[:120]}, ensure_ascii=False), ts, ts),
     )
     return get_background_job(user_id, jid) or {}
 
