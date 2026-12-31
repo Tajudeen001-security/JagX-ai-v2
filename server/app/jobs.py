@@ -106,8 +106,18 @@ def _execute(row: dict) -> None:
         conversation_id = row.get("conversation_id") or ""
         if not conversation_id:
             conversation_id = db.create_conversation(user_id, message[:60])["id"]
-        history = payload.get("history") or db.list_messages(conversation_id)
-        db.add_message(conversation_id, "user", message)
+        existing_run_id = row.get("run_id") or ""
+        conversation_messages = db.list_messages(conversation_id)
+        history = payload.get("history") or conversation_messages
+        if existing_run_id:
+            # A paused task may be picked up by a replacement Actions runner.
+            # Keep its original user message, close the previous run, and restart
+            # the agent from the saved conversation instead of duplicating input.
+            if history and history[-1].get("role") == "user" and history[-1].get("content") == message:
+                history = history[:-1]
+            db.finish_run(existing_run_id, status="interrupted", steps_used=0, provider="", model="")
+        else:
+            db.add_message(conversation_id, "user", message)
         user_settings = db.get_settings(user_id)
         run_id = db.create_run(conversation_id, user_id, mode=row.get("mode") or "loop")
         db.update_background_job(job_id, run_id=run_id, progress={
@@ -149,13 +159,20 @@ def _execute(row: dict) -> None:
                                  finished_at=time.time(), progress={"stage": "failed"})
 
 
+def run_one() -> bool:
+    """Claim and execute one queued job. Used by a short-lived Actions worker."""
+    row = db.claim_background_job()
+    if not row:
+        return False
+    _execute(row)
+    return True
+
+
 def _worker_loop() -> None:
     logger.info("Background job worker started")
     while not _STOP.is_set():
         try:
-            row = db.claim_background_job()
-            if row:
-                _execute(row)
+            if run_one():
                 continue
         except Exception:
             logger.exception("Background job worker cycle failed")
@@ -167,6 +184,12 @@ def start_worker() -> None:
     if _THREAD and _THREAD.is_alive():
         return
     _STOP.clear()
+    try:
+        recovered = db.interrupt_stale_background_jobs()
+        if recovered:
+            logger.warning("Marked %s stale background job(s) interrupted", recovered)
+    except Exception:
+        logger.exception("Could not recover stale background jobs")
     _THREAD = threading.Thread(target=_worker_loop, name="jagx-job-worker", daemon=True)
     _THREAD.start()
 
