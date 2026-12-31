@@ -44,6 +44,24 @@ generation, image editing, vision and document parsing all run locally with no k
 
 ---
 
+## Background jobs
+
+Authenticated clients can submit work to `POST /api/jobs`, list it with
+`GET /api/jobs`, retrieve one job with `GET /api/jobs/{job_id}`, and control
+it through `POST /api/jobs/{job_id}/control` using `pause`, `resume`, or
+`cancel`. Job records are stored in the configured JagX database; the API
+worker resumes queued jobs after a process restart. The worker is enabled by
+default and can be disabled with `JAGX_ENABLE_BACKGROUND_JOBS=false`.
+
+The current worker is a single-process worker suitable for a single Render
+web-service instance. Before running multiple API instances, move job claiming
+to a shared queue/lease mechanism and run dedicated workers. Use PostgreSQL
+(`JAGX_DATABASE_URL`) or another persistent database in production; local
+SQLite on an ephemeral host disk is not durable across host replacement.
+Pause/cancel take effect at agent event boundaries and cannot interrupt a
+provider's already-running request mid-flight. A job runs on the server and
+does not remotely control the user's phone.
+
 ## Why it is different
 
 | Requirement | How JagX does it |
