@@ -88,6 +88,7 @@ class Settings:
     jwt_ttl_hours: int = field(default_factory=lambda: _env_int("JAGX_JWT_TTL_HOURS", 24 * 14))
     allow_signup: bool = field(default_factory=lambda: _env_bool("JAGX_ALLOW_SIGNUP", True))
     allow_public_chat: bool = field(default_factory=lambda: _env_bool("JAGX_ALLOW_PUBLIC_CHAT", True))
+    enable_background_jobs: bool = field(default_factory=lambda: _env_bool("JAGX_ENABLE_BACKGROUND_JOBS", True))
     public_chat_hourly_limit: int = field(default_factory=lambda: _env_int("JAGX_PUBLIC_HOURLY", 20))
 
     # --- agent ---------------------------------------------------------
