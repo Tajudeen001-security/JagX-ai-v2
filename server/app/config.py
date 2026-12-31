@@ -166,6 +166,8 @@ class Settings:
                 "http://127.0.0.1:5173",
                 "http://localhost:8000",
                 "http://127.0.0.1:8000",
+                "https://jagxai.name.ng",
+                "https://www.jagxai.name.ng",
             ]
         if not self.jwt_secret:
             # Dev fallback only. Production must set JAGX_JWT_SECRET.
