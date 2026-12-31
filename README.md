@@ -333,6 +333,12 @@ Everything is environment-driven; see `.env.example`. The important ones:
 
 ---
 
+## Existing JagX AI app integration
+
+The existing JagX AI website and Flutter app can use this V2 backend. The website sends its verified Supabase session to the authenticated `/api/chat` endpoint; the mobile client uses the same endpoint when signed in and the rate-limited `/api/public-chat` endpoint when signed out. Configure `JAGX_SUPABASE_URL` and `JAGX_SUPABASE_ANON_KEY` to match the app's Supabase Auth project, and include the website origin in `JAGX_CORS_ORIGINS` when you explicitly override the default origins.
+
+See **[Local development and app integration](docs/jagx-app-integration.md)** for complete Windows/macOS/Linux, Docker, browser, Android emulator and iOS simulator instructions. The V2 web client supports `VITE_JAGX_API_URL`; leave it blank to use the local Vite proxy.
+
 ## Docker
 
 ```bash
