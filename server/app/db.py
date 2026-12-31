@@ -1045,6 +1045,39 @@ def update_background_job(job_id: str, *, status: Optional[str] = None, progress
     _write(f"UPDATE background_jobs SET {', '.join(fields)} WHERE id=?", values)
 
 
+def interrupt_stale_background_jobs() -> int:
+    """Mark jobs left running by a terminated worker as interrupted.
+
+    Never requeue automatically: a task may have completed an external side
+    effect immediately before the process stopped, so automatic replay could
+    duplicate it. Users can inspect the task and explicitly submit a new one.
+    """
+    now = _now()
+    with _write_lock:
+        conn = connect()
+        rows = conn.execute(
+            "SELECT id, run_id FROM background_jobs WHERE status='running'"
+        ).fetchall()
+        for raw in rows:
+            row = dict(raw)
+            conn.execute(
+                "UPDATE background_jobs SET status='interrupted', error=?, "
+                "progress=?, finished_at=?, updated_at=? WHERE id=? AND status='running'",
+                (
+                    "Worker stopped before completion. Review the conversation before submitting again.",
+                    json.dumps({"stage": "interrupted", "reason": "worker_stopped"}, ensure_ascii=False),
+                    now, now, row["id"],
+                ),
+            )
+            if row.get("run_id"):
+                conn.execute(
+                    "UPDATE runs SET status='interrupted', finished_at=? WHERE id=? AND status='running'",
+                    (now, row["run_id"]),
+                )
+        conn.commit()
+    return len(rows)
+
+
 def claim_background_job() -> Optional[dict]:
     with _write_lock:
         conn = connect()
