@@ -12,6 +12,11 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+# Load the repository-root .env for local development; deployment variables win.
+load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+
 APP_NAME = "JagX AI"
 VERSION = "13.0.0"
 
